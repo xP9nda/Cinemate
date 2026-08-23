@@ -177,13 +177,6 @@ export function Person() {
               )}
             </div>
 
-            {person.also_known_as && person.also_known_as.length > 0 && (
-              <p className="mt-2 text-xs text-muted-foreground/80">
-                <span className="text-muted-foreground">Also known as</span>{' '}
-                {person.also_known_as.slice(0, 4).join(', ')}
-              </p>
-            )}
-
             {externalLinks.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-3">
                 {externalLinks.map((link) => (
