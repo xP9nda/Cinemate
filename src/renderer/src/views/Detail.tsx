@@ -9,7 +9,7 @@ import {
 import { getMovie, getTV, getSeason } from '../lib/tmdb'
 import { useStore } from '../lib/store'
 import { keyCrewGroups, type CrewGroup } from '../lib/credits'
-import type { MediaTarget, CatalogEpisode } from '../lib/mediaActions'
+import { isEpisodeRewatch, type MediaTarget, type CatalogEpisode } from '../lib/mediaActions'
 import {
   cn, backdropUrl, posterUrl, fmtRuntime, fmtDate,
   releaseYear, statusLabel, fmtRating, fmtRelative, parseImportDate, effectiveRating
@@ -346,13 +346,17 @@ export function Detail() {
     }
   }
 
-  // First-time episode watch: opens modal so user can add rating/note/date
+  // Unwatched episode ticked: opens modal so user can add rating/note/date. The
+  // episode carries no watched marker, but it can still be a rewatch - mid-rewatch
+  // every marker is cleared while the plays stay in history - so ask for the flag
+  // rather than assuming a first watch.
   const handleEpisodeFirstLog = (seasonNum: number, epNum: number, epTitle: string) => {
     const key = `${seasonNum}:${epNum}`
+    const state = useStore.getState()
     setLogEpisodeKey(key)
     setLogEpisodeTitle(`S${seasonNum}E${epNum}: ${epTitle}`)
     setLogFirstEpisodeWatch(true)
-    setLogDefaultRewatch(false)
+    setLogDefaultRewatch(isEpisodeRewatch(state.watchHistory, libId, key, state.library[libId]?.tvProgress))
     setLogModalOpen(true)
   }
 
@@ -381,12 +385,13 @@ export function Detail() {
   // Open modal for logging with a custom date - rewatches auto-flag isRewatch
   const handleEpisodeLog = (seasonNum: number, epNum: number, epTitle: string) => {
     const key = `${seasonNum}:${epNum}`
-    const currentEntry = useStore.getState().library[libId]
+    const state = useStore.getState()
+    const currentEntry = state.library[libId]
     const isFirstWatch = !currentEntry?.tvProgress?.[key]?.watchedAt
     setLogEpisodeKey(key)
     setLogEpisodeTitle(`S${seasonNum}E${epNum}: ${epTitle}`)
     setLogFirstEpisodeWatch(isFirstWatch)
-    setLogDefaultRewatch(!isFirstWatch)
+    setLogDefaultRewatch(isEpisodeRewatch(state.watchHistory, libId, key, currentEntry?.tvProgress))
     setLogModalOpen(true)
   }
 

@@ -81,6 +81,24 @@ export function latestPlayDate(history: WatchHistoryEntry[], mediaId: string): s
   return best ? best.watchedAtDT : null
 }
 
+/**
+ * Is logging this episode another watch of it rather than a first watch? True
+ * when the episode still carries a watched marker, or when history already holds
+ * a play of it. The history half is what covers a show mid-rewatch: startRewatch
+ * nulls every watchedAt marker but keeps the plays, so the marker alone would
+ * read a re-logged episode as a first watch. Used to seed the log modal's
+ * Rewatch toggle - the user can still flip it.
+ */
+export function isEpisodeRewatch(
+  history: WatchHistoryEntry[],
+  mediaId: string,
+  episodeKey: string,
+  tvProgress?: Record<string, EpisodeProgress> | null,
+): boolean {
+  if (tvProgress?.[episodeKey]?.watchedAt) return true
+  return history.some((h) => h.mediaId === mediaId && h.episodeKey === episodeKey)
+}
+
 function catalogFromSeasons(seasons: TMDbSeason[]): CatalogEpisode[] {
   const eps: CatalogEpisode[] = []
   for (const s of seasons) {

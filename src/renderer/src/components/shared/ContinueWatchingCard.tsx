@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Tv, Check, Ban, AlertTriangle } from 'lucide-react'
 import { getSeason } from '../../lib/tmdb'
 import { useStore } from '../../lib/store'
-import type { MediaTarget } from '../../lib/mediaActions'
+import { isEpisodeRewatch, type MediaTarget } from '../../lib/mediaActions'
 import { cn, posterUrl, nowLocalDT } from '../../lib/utils'
 import { LogEntryModal } from './LogEntryModal'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/tooltip'
@@ -57,6 +57,7 @@ export function ContinueWatchingCard({ entry, onNavigate, width = 144 }: Continu
   const [nextEp, setNextEp] = useState<NextEpInfo>({ ...guess, title: null, airDate: null })
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [logModalOpen, setLogModalOpen] = useState(false)
+  const [logRewatch, setLogRewatch] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -132,6 +133,15 @@ export function ContinueWatchingCard({ entry, onNavigate, width = 144 }: Continu
     })
   }
 
+  // Seed the modal's Rewatch toggle the way the detail page does: an episode the
+  // user has already logged (or is re-logging mid-rewatch) is flagged a rewatch.
+  // Read from getState() at open time so the card doesn't subscribe to the whole
+  // watch history and re-render on every log.
+  const openLogModal = () => {
+    setLogRewatch(isEpisodeRewatch(useStore.getState().watchHistory, libId, episodeKey, entry.tvProgress))
+    setLogModalOpen(true)
+  }
+
   // Routes through the single source of truth so logging the next episode here
   // recomputes the show's status exactly like the detail page does - finishing
   // (or catching up on) a show now marks it watched and clears the watchlist.
@@ -172,7 +182,7 @@ export function ContinueWatchingCard({ entry, onNavigate, width = 144 }: Continu
                   : 'hover:border-primary hover:bg-primary/30 cursor-pointer'
               )}
               aria-disabled={status === 'error'}
-              onClick={(e) => { e.stopPropagation(); if (status !== 'error') setLogModalOpen(true) }}
+              onClick={(e) => { e.stopPropagation(); if (status !== 'error') openLogModal() }}
               aria-label={status === 'error' ? 'Next episode unavailable' : `Mark S${nextEp.season}E${nextEp.episode} as watched`}
             >
               <Check className="h-3.5 w-3.5 text-white/70" />
@@ -211,6 +221,7 @@ export function ContinueWatchingCard({ entry, onNavigate, width = 144 }: Continu
           mediaTitle={entry.title}
           episodeKey={episodeKey}
           episodeTitle={episodeTitle}
+          defaultRewatch={logRewatch}
           onSaved={handleEpisodeSaved}
         />
       )}
