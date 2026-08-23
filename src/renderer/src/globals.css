@@ -104,6 +104,16 @@
     @apply bg-primary/30 text-foreground;
   }
 
+  /* Hide the native search clear button so all inputs look the same */
+  input::-webkit-search-cancel-button,
+  input::-webkit-search-decoration,
+  input::-webkit-search-results-button,
+  input::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+
   /* Drag region for titlebar */
   .titlebar-drag {
     -webkit-app-region: drag;
