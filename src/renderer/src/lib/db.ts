@@ -130,6 +130,13 @@ async function flushCacheFile(file: string): Promise<void> {
   }
 }
 
+function cancelCacheFileFlush(file: string): void {
+  if (_cacheFlushTimers[file]) {
+    clearTimeout(_cacheFlushTimers[file])
+    delete _cacheFlushTimers[file]
+  }
+}
+
 function scheduleCacheFileFlush(file: string): void {
   if (_cacheFlushTimers[file]) clearTimeout(_cacheFlushTimers[file])
   _cacheFlushTimers[file] = setTimeout(async () => {
@@ -309,6 +316,76 @@ export async function deleteCacheEntry(key: string): Promise<void> {
     // Individual file - delete it outright
     await window.electron.storage.deleteFile(file)
   }
+}
+
+export interface MediaCacheUsage {
+  count: number
+  bytes: number
+  /** The title record itself - overview, credits, videos, recommendations. */
+  detail: { count: number; bytes: number }
+  /** One entry per cached season, each holding that season's episode list. */
+  seasons: { count: number; bytes: number }
+  /** Most recent fetch across the entries, 0 when nothing is cached. */
+  fetchedAt: number
+}
+
+// Live breakdown of everything clearCacheForMedia would remove, for the UI to
+// show before the user commits. Expired entries are skipped - they never get
+// served, and getCache drops them on the next read.
+export function getCacheUsageForMedia(mediaType: 'movie' | 'tv', tmdbId: number): MediaCacheUsage {
+  const now = Date.now()
+  const detailPath = `/${mediaType}/${tmdbId}`
+  const seasonPrefix = `/tv/${tmdbId}/season/`
+  const usage: MediaCacheUsage = {
+    count: 0, bytes: 0,
+    detail: { count: 0, bytes: 0 },
+    seasons: { count: 0, bytes: 0 },
+    fetchedAt: 0,
+  }
+  for (const [k, v] of Object.entries(_tmdbCache)) {
+    if (now > v.fetchedAt + v.ttl) continue
+    const path = k.slice('tmdb:'.length).split(':')[0]
+    let bucket: { count: number; bytes: number } | null = null
+    if (path === detailPath) bucket = usage.detail
+    else if (mediaType === 'tv' && path.startsWith(seasonPrefix)) bucket = usage.seasons
+    if (!bucket) continue
+    bucket.count++
+    bucket.bytes += v.bytes
+    usage.count++
+    usage.bytes += v.bytes
+    usage.fetchedAt = Math.max(usage.fetchedAt, v.fetchedAt)
+  }
+  return usage
+}
+
+// Drop every cached TMDb response for a single title - its detail entry and,
+// for a show, every cached season. Returns how many entries were removed.
+export async function clearCacheForMedia(mediaType: 'movie' | 'tv', tmdbId: number): Promise<number> {
+  const detailPath = `/${mediaType}/${tmdbId}`
+  const seasonPrefix = `/tv/${tmdbId}/season/`
+  let removed = 0
+  for (const k of Object.keys(_tmdbCache)) {
+    const path = k.slice('tmdb:'.length).split(':')[0]
+    if (path === detailPath || (mediaType === 'tv' && path.startsWith(seasonPrefix))) {
+      delete _tmdbCache[k]
+      removed++
+    }
+  }
+
+  // Cancel any pending flush first so a debounced write can't recreate the
+  // files we are about to remove.
+  const detailFile = `cache/detail/${mediaType}-${tmdbId}.json`
+  cancelCacheFileFlush(detailFile)
+  const tasks: Array<Promise<void>> = [window.electron.storage.deleteFile(detailFile)]
+  if (mediaType === 'tv') {
+    const seasonDir = `cache/season/${tmdbId}`
+    for (const file of Object.keys(_cacheFlushTimers)) {
+      if (file.startsWith(`${seasonDir}/`)) cancelCacheFileFlush(file)
+    }
+    tasks.push(window.electron.storage.deleteDir(seasonDir))
+  }
+  await Promise.all(tasks)
+  return removed
 }
 
 export async function clearCacheByCategory(category: CacheCategory): Promise<void> {

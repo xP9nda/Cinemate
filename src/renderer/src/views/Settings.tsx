@@ -7,7 +7,7 @@ import { useUpdater } from '../lib/updater'
 import { Progress } from '../components/ui/progress'
 import * as db from '../lib/db'
 import type { CacheStats, CacheCategory } from '../lib/db'
-import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS } from '../lib/utils'
+import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, fmtBytes } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
@@ -1059,12 +1059,6 @@ const CACHE_CATEGORIES: { key: CacheCategory; label: string; color: string; text
   { key: 'person',    label: 'People',            color: 'bg-success',             textColor: 'text-success' },
   { key: 'genre',     label: 'Genre lists',       color: 'bg-muted-foreground/60', textColor: 'text-muted-foreground' },
 ]
-
-function fmtBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-}
 
 function fmtExpiry(expiresAt: number): string {
   const ms = expiresAt - Date.now()

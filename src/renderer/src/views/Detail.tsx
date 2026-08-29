@@ -3,15 +3,16 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   ArrowLeft, Star, Clock, Calendar, Tv, Bookmark, Plus, Check, Clapperboard,
   ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, Loader2, X, Ban, Zap,
-  ExternalLink, MoreHorizontal, RotateCcw, Undo2, Pencil
+  ExternalLink, MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap
 } from 'lucide-react'
 
 import { getMovie, getTV, getSeason } from '../lib/tmdb'
+import { clearCacheForMedia, getCacheUsageForMedia, type MediaCacheUsage } from '../lib/db'
 import { useStore } from '../lib/store'
 import { keyCrewGroups, type CrewGroup } from '../lib/credits'
 import { isEpisodeRewatch, type MediaTarget, type CatalogEpisode } from '../lib/mediaActions'
 import {
-  cn, backdropUrl, posterUrl, fmtRuntime, fmtDate,
+  cn, backdropUrl, posterUrl, fmtRuntime, fmtDate, fmtBytes,
   releaseYear, statusLabel, fmtRating, fmtRelative, parseImportDate, effectiveRating
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
@@ -27,7 +28,7 @@ import { LogEntryModal } from '../components/shared/LogEntryModal'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Separator } from '../components/ui/separator'
 import { Popover, PopoverContent, PopoverAnchor, PopoverTrigger } from '../components/ui/popover'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '../components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '../components/ui/dropdown-menu'
 import { Input } from '../components/ui/input'
 import { Textarea } from '../components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
@@ -69,6 +70,9 @@ export function Detail() {
   const mediaType = type as MediaType
   const tmdbId = Number(id)
   const libId = `${mediaType}:${tmdbId}`
+  // Anime is tracked as its own media type but fetched from the TMDb TV endpoints,
+  // so its cache entries live under /tv.
+  const cacheType = mediaType === 'movie' ? 'movie' : 'tv'
 
   const settings = useStore(s => s.settings)
   const entry = useStore(s => s.library[libId])
@@ -109,6 +113,16 @@ export function Detail() {
   const [markingAll, setMarkingAll] = useState(false)
   const [dropConfirm, setDropConfirm] = useState(false)
   const [rewatchConfirm, setRewatchConfirm] = useState(false)
+  const [resetCacheConfirm, setResetCacheConfirm] = useState(false)
+  const [resettingCache, setResettingCache] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  // Cache size is read off the in-memory map (not reactive), so refresh it
+  // whenever the menu opens rather than on every render.
+  const [cacheUsage, setCacheUsage] = useState<MediaCacheUsage>({
+    count: 0, bytes: 0, detail: { count: 0, bytes: 0 }, seasons: { count: 0, bytes: 0 }, fetchedAt: 0,
+  })
+  // Bumped by "Reset Cache" to force the detail fetch to run again.
+  const [reloadNonce, setReloadNonce] = useState(0)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [editingPlay, setEditingPlay] = useState<WatchHistoryEntry | null>(null)
   const [listPickerOpen, setListPickerOpen] = useState(false)
@@ -145,7 +159,7 @@ export function Detail() {
         if (id !== detailReqId.current) return
         setLoading(false)
       })
-  }, [tmdbId, mediaType])
+  }, [tmdbId, mediaType, reloadNonce])
 
   useEffect(() => {
     if (!tv || mediaType === 'movie') return
@@ -296,6 +310,17 @@ export function Detail() {
   const handleUndoRewatch = async () => {
     await undoRewatch(target)
     toast.success(`Stopped rewatching ${title}`)
+  }
+
+  const handleResetCache = async () => {
+    setResettingCache(true)
+    await clearCacheForMedia(cacheType, tmdbId)
+    setResettingCache(false)
+    setResetCacheConfirm(false)
+    // Re-run the detail fetch; with the cache gone it goes back out to TMDb.
+    // Seasons follow automatically once the fresh show object lands.
+    setReloadNonce((n) => n + 1)
+    toast.success(`Cache reset for ${title}`)
   }
 
   // Mid-rewatch: a boundary is set and the show hasn't been fully re-watched yet.
@@ -684,42 +709,7 @@ export function Detail() {
                 </Button>
               )}
 
-              {tv ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="outline" className="gap-1.5">
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                      More
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-48">
-                    <DropdownMenuItem onClick={() => setMarkAllConfirm(true)}>
-                      <Plus className="h-3.5 w-3.5" />
-                      Log All Episodes
-                    </DropdownMenuItem>
-                    {isRewatching ? (
-                      <DropdownMenuItem onClick={handleUndoRewatch}>
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Undo Rewatch
-                      </DropdownMenuItem>
-                    ) : (entry?.status === 'watched' || entry?.status === 'in_progress') && (
-                      <DropdownMenuItem onClick={() => setRewatchConfirm(true)}>
-                        <Repeat2 className="h-3.5 w-3.5" />
-                        Rewatch
-                      </DropdownMenuItem>
-                    )}
-                    {entry?.status === 'in_progress' && (
-                      <DropdownMenuItem
-                        onClick={() => setDropConfirm(true)}
-                        className="text-destructive focus:text-destructive"
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        Drop Show
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : (
+              {!tv && (
                 <Button size="sm" onClick={() => {
                   setLogEpisodeKey(undefined)
                   setLogFirstEpisodeWatch(false)
@@ -730,6 +720,62 @@ export function Detail() {
                   Log Watch
                 </Button>
               )}
+
+              <DropdownMenu
+                open={moreOpen}
+                onOpenChange={(v) => {
+                  if (v) setCacheUsage(getCacheUsageForMedia(cacheType, tmdbId))
+                  setMoreOpen(v)
+                }}
+              >
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" className="gap-1.5">
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                    More
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-56">
+                  {tv && (
+                    <>
+                      <DropdownMenuItem onClick={() => setMarkAllConfirm(true)}>
+                        <Plus className="h-3.5 w-3.5" />
+                        Log All Episodes
+                      </DropdownMenuItem>
+                      {isRewatching ? (
+                        <DropdownMenuItem onClick={handleUndoRewatch}>
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Undo Rewatch
+                        </DropdownMenuItem>
+                      ) : (entry?.status === 'watched' || entry?.status === 'in_progress') && (
+                        <DropdownMenuItem onClick={() => setRewatchConfirm(true)}>
+                          <Repeat2 className="h-3.5 w-3.5" />
+                          Rewatch
+                        </DropdownMenuItem>
+                      )}
+                      {entry?.status === 'in_progress' && (
+                        <DropdownMenuItem
+                          onClick={() => setDropConfirm(true)}
+                          className="text-destructive focus:text-destructive"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          Drop Show
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem
+                    onClick={() => setResetCacheConfirm(true)}
+                    className="items-start text-destructive focus:text-destructive"
+                  >
+                    <DatabaseZap className="h-3.5 w-3.5 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="font-medium">Reset Cache</p>
+                      <p className="text-xs text-destructive/70 mt-0.5 tabular-nums">{fmtBytes(cacheUsage.bytes)}</p>
+                    </div>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               {movie?.release_date && parseImportDate(movie.release_date) > Date.now() && (
                 <p className="w-full text-xs text-warning mt-1">
                   Not yet released - you can still log it in advance.
@@ -1192,6 +1238,76 @@ export function Detail() {
             <Button onClick={handleStartRewatch} className="gap-1.5">
               <Repeat2 className="h-3.5 w-3.5" />
               Start Rewatch
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm reset cached TMDb data */}
+      <Dialog open={resetCacheConfirm} onOpenChange={(v) => !resettingCache && setResetCacheConfirm(v)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Reset cache for {title}?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Cinemate keeps a local copy of everything TMDb returns for a title so pages open instantly and repeat visits do not spend API requests. Resetting deletes that copy and fetches it again right away.
+          </p>
+
+          {cacheUsage.count === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Nothing is cached for {title} at the moment, so there is nothing to delete.
+            </p>
+          ) : (
+            <div className="rounded-lg border border-border/50 bg-secondary/30 divide-y divide-border/50">
+              {cacheUsage.detail.count > 0 && (
+                <div className="flex items-start gap-2.5 p-3">
+                  <Clapperboard className="h-3.5 w-3.5 mt-0.5 text-muted-foreground flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="text-sm font-medium">{tv ? 'Show details' : 'Movie details'}</p>
+                      <span className="text-xs text-muted-foreground tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.detail.bytes)}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Overview, {tv ? 'first air date, status, network' : 'release date, runtime, budget'}, genres, poster and backdrop paths, TMDb rating, cast and crew, trailers, recommended and similar titles, and external links{tv ? ', plus the season list' : ''}.
+                    </p>
+                  </div>
+                </div>
+              )}
+              {cacheUsage.seasons.count > 0 && (
+                <div className="flex items-start gap-2.5 p-3">
+                  <Tv className="h-3.5 w-3.5 mt-0.5 text-muted-foreground flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="text-sm font-medium">
+                        {cacheUsage.seasons.count} cached {cacheUsage.seasons.count === 1 ? 'season' : 'seasons'}
+                      </p>
+                      <span className="text-xs text-muted-foreground tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.seasons.bytes)}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Per episode: title, number, overview, air date, runtime, still image and TMDb rating. This is what the episode list and your progress totals are drawn from.
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-baseline justify-between gap-3 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">
+                  {cacheUsage.count} {cacheUsage.count === 1 ? 'entry' : 'entries'}
+                  {cacheUsage.fetchedAt > 0 && `, newest fetched ${fmtRelative(cacheUsage.fetchedAt)}`}
+                </span>
+                <span className="font-medium tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.bytes)}</span>
+              </div>
+            </div>
+          )}
+
+          <p className="text-sm text-muted-foreground">
+            None of your own data is touched: your library entry, ratings, review, watch history and list membership all live separately and are kept.
+          </p>
+
+          <DialogFooter className="gap-2">
+            <Button variant="ghost" onClick={() => setResetCacheConfirm(false)} disabled={resettingCache}>Cancel</Button>
+            <Button variant="destructive" onClick={handleResetCache} disabled={resettingCache} className="gap-1.5">
+              {resettingCache ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <DatabaseZap className="h-3.5 w-3.5" />}
+              Reset Cache
             </Button>
           </DialogFooter>
         </DialogContent>
