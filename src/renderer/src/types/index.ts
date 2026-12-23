@@ -7,10 +7,35 @@ export type AccentColor = 'purple' | 'blue' | 'green' | 'orange' | 'pink' | 'red
 export type LogGroupBy = 'day' | 'week' | 'month' | 'year' | 'none'
 
 // TMDb types
-export interface TMDbMovie {
+export interface TMDbProvider {
+  provider_id: number
+  provider_name: string
+  logo_path: string | null
+}
+
+/** Where a title can be watched in the user's country. `link` is TMDb's own page for it. */
+export type TMDbWatch = { link: string } & Partial<Record<'flatrate' | 'free' | 'ads' | 'rent' | 'buy', TMDbProvider[]>>
+
+/** What TMDb knows per country, already narrowed down to the user's (see forCountry in tmdb.ts). */
+export interface TMDbLocal {
+  watch: TMDbWatch | null
+  age_rating: { value: string; country: string } | null   // the US one when the user's country has none
+}
+
+export interface TMDbRelease {
+  type: number   // 1 premiere, 2 limited, 3 cinemas, 4 digital, 5 disc, 6 TV
+  release_date: string
+  certification: string
+}
+
+export interface TMDbMovie extends TMDbLocal {
   id: number
   title: string
   original_title: string
+  original_language: string
+  releases: TMDbRelease[]   // in the user's country
+  belongs_to_collection?: { id: number; name: string; poster_path: string | null; backdrop_path: string | null } | null
+  production_companies?: Array<{ id: number; name: string; logo_path: string | null }>
   overview: string
   poster_path: string | null
   backdrop_path: string | null
@@ -47,10 +72,12 @@ export interface TMDbExternalIds {
   tvdb_id?: number | null
 }
 
-export interface TMDbTV {
+export interface TMDbTV extends TMDbLocal {
   id: number
   name: string
   original_name: string
+  original_language: string
+  next_episode_to_air?: TMDbEpisode | null
   overview: string
   poster_path: string | null
   backdrop_path: string | null
@@ -433,6 +460,7 @@ export interface CollectionEntry {
 
 export interface AppSettings {
   apiKey: string | null
+  country?: string   // two letters, for streaming services and age ratings; the computer's when unset
   username: string
   avatar: string | null
   theme: Theme

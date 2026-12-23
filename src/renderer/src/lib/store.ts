@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, CollectionEntry, AccentColor, Theme, WatchStatus, RatingSystem, TMDbSeason } from '../types'
 import * as db from './db'
-import { setApiKey, setTTL } from './tmdb'
+import { setApiKey, setCountry, setTTL } from './tmdb'
 import { computeRuleItemIds, arraysEqualSet } from './rulesEngine'
-import { DEFAULT_PAGINATION, convertRating, normalizeTag, ratingDateProxy, parseDateMs } from './utils'
+import { DEFAULT_PAGINATION, convertRating, countryOf, normalizeTag, ratingDateProxy, parseDateMs } from './utils'
 import { latestEpisodePlays, latestPlayDate, playsOf } from './plays'
 import { MediaActions, hasUserData, type MediaTarget, type CatalogEpisode } from './mediaActions'
 import { computeEntryStats, watchedEpisodeCount } from './mediaStats'
@@ -263,6 +263,7 @@ export const useStore = create<AppStore>()((set, get) => {
       }
       setApiKey(settings.apiKey)
       setTTL(settings.cacheTTL)
+      setCountry(countryOf(settings))
       applyTheme(settings.theme)
       applyAccentColor(settings.accentColor)
 
@@ -306,6 +307,7 @@ export const useStore = create<AppStore>()((set, get) => {
       db.setSettings(patch)
       if (patch.apiKey !== undefined) setApiKey(patch.apiKey)
       if (patch.cacheTTL !== undefined) setTTL(patch.cacheTTL)
+      if ('country' in patch) setCountry(countryOf(get().settings))
       if (patch.theme !== undefined) applyTheme(patch.theme)
       if (patch.accentColor !== undefined) applyAccentColor(patch.accentColor)
     },

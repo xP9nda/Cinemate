@@ -28,6 +28,8 @@ const api = {
     openDataFolder: () => ipcRenderer.invoke('shell:openDataFolder')
   },
   app: {
+    // The computer's country, two letters. Empty when Windows doesn't say.
+    country: process.argv.find((arg) => arg.startsWith('--country='))?.slice('--country='.length) ?? '',
     onFlushPending: (cb: () => void) => {
       const handler = (): void => cb()
       ipcRenderer.on('app:flush-pending', handler)

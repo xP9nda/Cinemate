@@ -2,7 +2,7 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { differenceInYears, format, formatDistanceToNow, parseISO } from 'date-fns'
 import type { KeyboardEvent } from 'react'
-import type { LibraryEntry, PaginationSettings, RatingSystem, TimeFormat } from '../types'
+import type { AppSettings, LibraryEntry, PaginationSettings, RatingSystem, TimeFormat } from '../types'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -293,6 +293,11 @@ export function mediaLabel(type: string): string {
     anime: 'Anime'
   }
   return map[type] ?? type
+}
+
+/** The user's country in two letters: the one from Settings, else the computer's. */
+export function countryOf(settings: Pick<AppSettings, 'country'>): string {
+  return settings.country || window.electron.app.country || 'US'
 }
 
 /** Every TMDb movie and TV genre, by id. */

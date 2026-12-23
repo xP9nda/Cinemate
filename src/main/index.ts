@@ -224,6 +224,7 @@ function createWindow(): void {
     icon: join(__dirname, '../../resources/icon.ico'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: [`--country=${app.getLocaleCountryCode()}`],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false

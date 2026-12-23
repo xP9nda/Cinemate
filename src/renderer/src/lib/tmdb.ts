@@ -1,7 +1,7 @@
 import { getCache, setCache } from './db'
 import { mapLimit } from './utils'
 import type {
-  TMDbMovie, TMDbTV, TMDbSeason, TMDbSearchResult,
+  TMDbMovie, TMDbTV, TMDbSeason, TMDbSearchResult, TMDbRelease, TMDbWatch,
   TMDbGenre, TMDbPerson, TMDbPersonDetails
 } from '../types'
 
@@ -77,6 +77,12 @@ export function setApiKey(key: string | null): void {
   _apiKey = key
 }
 
+let country = 'US'
+
+export function setCountry(code: string): void {
+  country = code
+}
+
 class TMDbError extends Error {
   constructor(public status: number, message: string) {
     super(message)
@@ -92,17 +98,18 @@ const cacheKeyFor = (path: string, params: Params): string => `tmdb:${path}:${JS
 // same moment (a page and its background stats) share one answer.
 const inFlight = new Map<string, Promise<unknown>>()
 
-function apiFetch<T>(path: string, params: Params = {}, ttl?: number): Promise<T> {
+/** `convert` turns TMDb's answer into what is kept and returned. */
+function apiFetch<T>(path: string, params: Params = {}, ttl?: number, convert?: (answer: never) => T): Promise<T> {
   const cacheKey = cacheKeyFor(path, params)
   let request = inFlight.get(cacheKey) as Promise<T> | undefined
   if (!request) {
-    request = fetchFresh<T>(cacheKey, path, params, ttl).finally(() => inFlight.delete(cacheKey))
+    request = fetchFresh<T>(cacheKey, path, params, ttl, convert).finally(() => inFlight.delete(cacheKey))
     inFlight.set(cacheKey, request)
   }
   return request
 }
 
-async function fetchFresh<T>(cacheKey: string, path: string, params: Params, ttl?: number): Promise<T> {
+async function fetchFresh<T>(cacheKey: string, path: string, params: Params, ttl?: number, convert?: (answer: never) => T): Promise<T> {
   if (!_apiKey) throw new TMDbError(401, 'No API key configured. Please add your TMDb API key in Settings.')
 
   if (ttl) {
@@ -154,7 +161,8 @@ async function fetchFresh<T>(cacheKey: string, path: string, params: Params, ttl
       throw new TMDbError(res.status, msg)
     }
     try {
-      const data = await res.json() as T
+      const answer = await res.json()
+      const data: T = convert ? convert(answer as never) : answer
       if (ttl) setCache(cacheKey, data, ttl)
       return data
     } catch {
@@ -195,15 +203,41 @@ export async function searchPeople(query: string, page = 1): Promise<{ results: 
 }
 
 // Details
-const MOVIE_EXTRAS = { append_to_response: 'credits,videos,recommendations,external_ids' }
-const TV_EXTRAS = { append_to_response: 'credits,videos,recommendations,aggregate_credits,external_ids' }
+// TMDb ignores `country`; it is here so that another country means another cache key.
+const movieExtras = (): Params => ({ append_to_response: 'credits,videos,recommendations,external_ids,release_dates,watch/providers', country })
+const tvExtras = (): Params => ({ append_to_response: 'credits,videos,recommendations,aggregate_credits,external_ids,content_ratings,watch/providers', country })
+
+interface EveryCountry {
+  'watch/providers'?: { results: Record<string, TMDbWatch> }
+  release_dates?: { results: Array<{ iso_3166_1: string; release_dates: TMDbRelease[] }> }   // films
+  content_ratings?: { results: Array<{ iso_3166_1: string; rating: string }> }               // shows
+}
+
+/**
+ * TMDb sends the streaming services, release dates and age ratings of every country
+ * there is, a quarter of the whole answer. Keep the user's.
+ */
+export function forCountry<T>({ 'watch/providers': watch, release_dates, content_ratings, ...title }: EveryCountry): T {
+  const releasesIn = (code: string): TMDbRelease[] =>
+    release_dates?.results.find((r) => r.iso_3166_1 === code)?.release_dates ?? []
+  const ratingIn = (code: string): string | undefined =>
+    content_ratings?.results.find((r) => r.iso_3166_1 === code)?.rating
+      || releasesIn(code).find((r) => r.certification)?.certification
+  const rated = [country, 'US'].find(ratingIn)
+  return {
+    ...title,
+    watch: watch?.results[country] ?? null,
+    age_rating: rated ? { value: ratingIn(rated), country: rated } : null,
+    ...(release_dates && { releases: releasesIn(country) }),
+  } as T
+}
 
 export async function getMovie(id: number): Promise<TMDbMovie> {
-  return apiFetch(`/movie/${id}`, MOVIE_EXTRAS, TTL.detail)
+  return apiFetch<TMDbMovie>(`/movie/${id}`, movieExtras(), TTL.detail, forCountry)
 }
 
 export async function getTV(id: number): Promise<TMDbTV> {
-  return apiFetch(`/tv/${id}`, TV_EXTRAS, TTL.detail)
+  return apiFetch<TMDbTV>(`/tv/${id}`, tvExtras(), TTL.detail, forCountry)
 }
 
 export async function getSeason(tvId: number, seasonNumber: number): Promise<TMDbSeason> {
@@ -266,12 +300,12 @@ export interface TVBasic {
 // The full record a detail page caches holds everything these need, and both live
 // in the same cache file, so use it when it's there instead of replacing it.
 export async function getMovieBasic(id: number): Promise<MovieBasic> {
-  const full = await getCache<TMDbMovie>(cacheKeyFor(`/movie/${id}`, MOVIE_EXTRAS))
+  const full = await getCache<TMDbMovie>(cacheKeyFor(`/movie/${id}`, movieExtras()))
   return full ?? apiFetch(`/movie/${id}`, {}, TTL.detail)
 }
 
 export async function getTVBasic(id: number): Promise<TVBasic> {
-  const full = await getCache<TVBasic>(cacheKeyFor(`/tv/${id}`, TV_EXTRAS))
+  const full = await getCache<TVBasic>(cacheKeyFor(`/tv/${id}`, tvExtras()))
   return full ?? apiFetch(`/tv/${id}`, {}, TTL.detail)
 }
 
