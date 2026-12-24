@@ -35,7 +35,7 @@ it('asks TMDb again the sooner, the sooner the answer can change', () => {
 
 it('takes the first date a film really comes out in the country', () => {
   expect(film({ 1: '2026-10-01', 2: '2026-12-11', 3: '2027-01-15', 4: '2027-03-01' })).toMatchObject({ day: '2027-01-15', release: 'In cinemas' })
-  expect(film({ 4: '2026-12-29', 5: '2027-03-01' })).toMatchObject({ day: '2026-12-29', release: 'Digital' })
+  expect(film({ 4: '2026-12-29', 5: '2027-03-01' })).toMatchObject({ day: '2026-12-29', release: 'Digital release' })
   expect(film({ 2: '2027-01-15' })).toMatchObject({ day: '2027-01-15', release: 'In some cinemas' })
   expect(film({ 1: '2026-10-01' }, { release_date: '2027-02-01' })).toMatchObject({ day: '2027-02-01', release: 'Comes out' })
   expect(film({ 3: '2026-12-28', 5: '2027-03-01' }).day).toBeUndefined()

@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { addDays, format, isThisYear, isToday, isTomorrow, parseISO } from 'date-fns'
 import { getCache, setCache } from './db'
 import { useStore } from './store'
+import { comingRelease } from './releases'
 import { getNextEpisode, getReleases, TMDbError } from './tmdb'
 import { countryOf, dayKey, mapLimit } from './utils'
-import type { LibraryEntry, TMDbMovie, TMDbTV } from '../types'
+import type { LibraryEntry, TMDbTV } from '../types'
 
 /** What TMDb last said about a show's next episode or a film's release. Days are "YYYY-MM-DD". */
 export interface Upcoming {
@@ -35,33 +36,11 @@ export function nextEpisode(
   }
 }
 
-const RELEASES: Record<number, string> = {
-  2: 'In some cinemas', 3: 'In cinemas', 4: 'Digital', 5: 'On disc', 6: 'On TV',
-}
-
-/**
- * A film comes out on its first day in cinemas, online or on disc in the user's country.
- * A limited run or TV counts only when there is none of those, a premiere never. TMDb's
- * general date is for films without any date in that country.
- */
-export function nextRelease(
-  { status, release_date, releases }: Pick<TMDbMovie, 'status' | 'release_date' | 'releases'>,
-): Upcoming {
-  const first = (...types: number[]) => releases
-    .filter((r) => types.includes(r.type))
-    .sort((a, b) => a.release_date.localeCompare(b.release_date))[0]
-  const release = first(3, 4, 5) ?? first(2, 6)
-  // Sent as midnight UTC, which is still the day before in America: go by the day alone.
-  const date = (release?.release_date ?? release_date ?? '').slice(0, 10)
-  // On a film that is still being made these two stand for "some day that year".
-  const onlyYear = /-(12-31|01-01)$/.test(date) && status !== 'Post Production' && status !== 'Released'
-  const day = onlyYear ? '' : date
-  if (status === 'Canceled' || (day ? day < dayKey() : status === 'Released')) return { askAgain: inDays(30) }
-  return {
-    askAgain: inDays(day && day <= inDays(30) ? 1 : 7),
-    day,
-    release: day && (release ? RELEASES[release.type] : 'Comes out'),
-  }
+export function nextRelease(film: Parameters<typeof comingRelease>[0]): Upcoming {
+  const next = comingRelease(film)
+  if (!next) return { askAgain: inDays(30) }
+  const { day, how } = next
+  return { askAgain: inDays(day && day <= inDays(30) ? 1 : 7), day, release: day && how }
 }
 
 const canComeUp = (e: LibraryEntry): boolean =>

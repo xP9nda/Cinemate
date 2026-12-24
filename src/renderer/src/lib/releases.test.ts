@@ -6,8 +6,9 @@ process.env.TZ = 'America/New_York'   // where midnight UTC is still the day bef
 vi.useFakeTimers({ now: new Date(2026, 11, 23, 22) })
 afterAll(() => { vi.useRealTimers() })
 
-const [PREMIERE, CINEMAS, DIGITAL, DISC] = [1, 3, 4, 5]
+const [PREMIERE, LIMITED, CINEMAS, DIGITAL, DISC] = [1, 2, 3, 4, 5]
 const film = (release_date: string, ...releases: Array<[type: number, day: string]>) => upcomingRelease({
+  status: 'Post Production',
   release_date,
   releases: releases.map(([type, day]) => ({ type, release_date: `${day}T00:00:00.000Z`, certification: '' })),
 })
@@ -17,6 +18,8 @@ it("goes by the first cinema or digital release in the user's country", () => {
   expect(film('2027-01-01', [DIGITAL, '2027-01-15'], [CINEMAS, '2027-01-15'])).toBe('In cinemas on January 15, 2027')
   expect(film('2026-11-13', [DIGITAL, '2026-12-24'])).toBe('Digital release on December 24, 2026')
   expect(film('2027-02-01', [CINEMAS, '2026-12-23'], [DIGITAL, '2027-03-01'])).toBeNull()
+  expect(film('2026-12-11', [LIMITED, '2026-12-11'], [CINEMAS, '2027-01-15'])).toBe('In cinemas on January 15, 2027')
+  expect(film('2026-12-11', [LIMITED, '2027-01-15'])).toBe('In some cinemas on January 15, 2027')
 })
 
 it('goes by the general date when the country has neither', () => {
