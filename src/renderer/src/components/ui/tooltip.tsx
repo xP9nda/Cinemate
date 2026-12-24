@@ -22,4 +22,17 @@ const TooltipContent = React.forwardRef<
 ))
 TooltipContent.displayName = TooltipPrimitive.Content.displayName
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider }
+// Controlled `open` so Radix's own pointer listeners on the trigger are the single
+// source of truth. A button that fades out while hovered could otherwise leave its
+// tooltip on screen.
+function HoverTooltip({ label, children }: { label: string; children: React.ReactElement }) {
+  const [open, setOpen] = React.useState(false)
+  return (
+    <Tooltip open={open} onOpenChange={setOpen} delayDuration={0}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, HoverTooltip }

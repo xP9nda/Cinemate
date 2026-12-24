@@ -1,28 +1,27 @@
 import { useState, useRef, memo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Eye, Bookmark, Star, Edit2, Trash2, MoreHorizontal, Archive, Loader2, Play, X, RotateCcw, Undo2, Repeat2, MessageSquare } from 'lucide-react'
-import { cn, posterUrl, releaseYear, fmtRating, fmtDate } from '../../lib/utils'
+import { Eye, Bookmark, Star, Edit2, Trash2, MoreHorizontal, Archive, Play, X, RotateCcw, Undo2, Repeat2, MessageSquare, type LucideIcon } from 'lucide-react'
+import { cn, posterUrl, releaseYear, fmtRating, fmtDate, statusLabel } from '../../lib/utils'
+import { isAnime } from '../../lib/tmdb'
 import { useStore } from '../../lib/store'
 import type { MediaTarget } from '../../lib/mediaActions'
 import { Skeleton } from '../ui/skeleton'
 import { Button } from '../ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog'
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuSeparator
 } from '../ui/dropdown-menu'
-import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/tooltip'
+import { Tooltip, TooltipTrigger, TooltipContent, HoverTooltip } from '../ui/tooltip'
 import { LogEntryModal } from './LogEntryModal'
+import { LogAllDialog } from './LogAllDialog'
 import { CollectionForm } from './CollectionForm'
-import { toast } from 'sonner'
-import type { TMDbSearchResult, MediaType, LibraryEntry, WatchHistoryEntry } from '../../types'
+import type { TMDbSearchResult, MediaType, LibraryEntry, WatchHistoryEntry, WatchStatus } from '../../types'
 
 interface MediaCardProps {
   // Provide one of these two
   item?: TMDbSearchResult
   entry?: LibraryEntry
-  // Optional overrides / context
-  mediaType?: MediaType
   backLabel?: string
   // Library-only actions - pass the entry so callers can use stable callbacks
   onEdit?: (entry: LibraryEntry) => void
@@ -48,25 +47,19 @@ interface MediaCardProps {
   className?: string
 }
 
-function detectType(item: TMDbSearchResult, override?: MediaType): MediaType {
-  if (override) return override
-  if (item.media_type === 'movie') return 'movie'
-  if (item.media_type === 'tv') {
-    const isAnime = (item.genre_ids?.includes(16) ?? false) && (item.origin_country?.includes('JP') ?? false)
-    return isAnime ? 'anime' : 'tv'
-  }
-  return 'movie'
+function detectType(item: TMDbSearchResult): MediaType {
+  if (item.media_type !== 'tv') return 'movie'
+  return isAnime(item) ? 'anime' : 'tv'
 }
 
 export const MediaCard = memo(function MediaCard({
-  item, entry: entryProp, mediaType: mediaTypeProp,
-  backLabel, onEdit, onDelete, onUndoRewatch, onUndrop, onRemove, removeLabel,
+  item, entry: entryProp, backLabel, onEdit, onDelete, onUndoRewatch, onUndrop, onRemove, removeLabel,
   playCount, showReview, width, showDates, subtitle, className
 }: MediaCardProps) {
   const navigate = useNavigate()
 
   // Derive stable IDs from props before any hooks so selectors can reference them
-  const mediaType = entryProp ? entryProp.mediaType : detectType(item!, mediaTypeProp)
+  const mediaType = entryProp ? entryProp.mediaType : detectType(item!)
   const id = entryProp ? entryProp.tmdbId : item!.id
   const libId = entryProp ? entryProp.id : `${mediaType}:${id}`
   const title = entryProp ? entryProp.title : (item?.title || item?.name || 'Untitled')
@@ -84,7 +77,6 @@ export const MediaCard = memo(function MediaCard({
   const ratingSystem = useStore(s => s.settings.ratingSystem)
   const inCollection = useStore(s => s.collectionMediaIds.has(libId))
   const reconcileMovieLog = useStore(s => s.reconcileMovieLog)
-  const logAllEpisodes = useStore(s => s.logAllEpisodes)
   const toggleWatchlist = useStore(s => s.toggleWatchlist)
 
   // Full media reference carrying whatever metadata this card has (genre_ids from a
@@ -106,7 +98,6 @@ export const MediaCard = memo(function MediaCard({
   const [collectionFormOpen, setCollectionFormOpen] = useState(false)
   const [logOpen, setLogOpen] = useState(false)
   const [tvConfirmOpen, setTvConfirmOpen] = useState(false)
-  const [markingAll, setMarkingAll] = useState(false)
   // Only mount the DropdownMenu Root the first time the card is hovered. The Root
   // installs popper + portal context even when closed, which is wasted on cards
   // the user never interacts with.
@@ -143,20 +134,6 @@ export const MediaCard = memo(function MediaCard({
     await reconcileMovieLog(target, histEntry)
   }
 
-  const handleTvConfirm = async () => {
-    setMarkingAll(true)
-    try {
-      await logAllEpisodes(target)
-      toast.success(`All episodes of ${title} marked as watched`)
-    } catch {
-      toast.error('Failed to log episodes')
-    } finally {
-      setMarkingAll(false)
-      setTvConfirmOpen(false)
-      flagModalClose()
-    }
-  }
-
   const handleWatchlist = async (e: React.MouseEvent) => {
     e.stopPropagation()
     await toggleWatchlist(target)
@@ -178,11 +155,9 @@ export const MediaCard = memo(function MediaCard({
       onClick={handleClick}
       onPointerEnter={hasLibraryActions && !menuMounted ? () => setMenuMounted(true) : undefined}
       onFocus={hasLibraryActions && !menuMounted ? () => setMenuMounted(true) : undefined}
-      role="article"
-      aria-label={`${title}${year ? ` (${year})` : ''}`}
     >
       <div className="relative w-full aspect-[2/3] rounded-lg overflow-hidden bg-secondary ring-1 ring-border/40 group-hover:ring-primary/50 transition-all duration-200">
-        {!imgLoaded && !imgError && <Skeleton className="absolute inset-0 w-full h-full" />}
+        {imgSrc && !imgLoaded && !imgError && <Skeleton className="absolute inset-0 w-full h-full" />}
         {imgSrc && !imgError ? (
           <img
             src={imgSrc}
@@ -230,6 +205,7 @@ export const MediaCard = memo(function MediaCard({
                   size="icon-sm"
                   variant="ghost"
                   className="h-6 w-6 bg-black/50 hover:bg-black/70 text-white rounded-md"
+                  aria-label={`More actions for ${title}`}
                 >
                   <MoreHorizontal className="h-3 w-3" />
                 </Button>
@@ -353,7 +329,10 @@ export const MediaCard = memo(function MediaCard({
               {fmtRating(entry.userRating, ratingSystem)}
             </span>
           )}
-          <p className="text-[11px] font-semibold text-white line-clamp-2 leading-tight">{title}</p>
+          {/* A click on it reaches the card, which makes this how the keyboard opens the title. */}
+          <button className="block text-[11px] font-semibold text-white text-left leading-tight cursor-pointer">
+            <span className="line-clamp-2">{title}</span>
+          </button>
           <div className="flex items-center justify-between mt-0.5">
             {year && <p className="text-[10px] text-white/70 leading-tight">{year}</p>}
           </div>
@@ -388,25 +367,8 @@ export const MediaCard = memo(function MediaCard({
         />
       )}
 
-      {/* Log all episodes confirm (TV/anime) - lazy-mounted */}
       {tvConfirmOpen && (
-        <Dialog open={tvConfirmOpen} onOpenChange={(v) => { if (!v && !markingAll) { setTvConfirmOpen(false); flagModalClose() } }}>
-          <DialogContent className="max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <DialogHeader>
-              <DialogTitle>Log all episodes as watched?</DialogTitle>
-            </DialogHeader>
-            <p className="text-sm text-muted-foreground">
-              This will log all episodes of <span className="font-medium text-foreground">{title}</span> as watched right now. Previously logged episodes will get an additional play entry.
-            </p>
-            <DialogFooter className="gap-2">
-              <Button variant="ghost" onClick={() => { setTvConfirmOpen(false); flagModalClose() }} disabled={markingAll}>Cancel</Button>
-              <Button onClick={handleTvConfirm} disabled={markingAll} className="gap-1.5">
-                {markingAll && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {markingAll ? 'Logging...' : 'Log All Episodes'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <LogAllDialog target={target} onClose={() => { setTvConfirmOpen(false); flagModalClose() }} />
       )}
 
       {/* Add to collection dialog - lazy-mounted */}
@@ -428,42 +390,22 @@ export const MediaCard = memo(function MediaCard({
   )
 })
 
-const STATUS_BADGES: Record<string, { label: string; Icon: React.ComponentType<{ className?: string }> }> = {
-  watched: { label: 'Watched', Icon: Eye },
-  watchlist: { label: 'Watchlist', Icon: Bookmark },
-  in_progress: { label: 'In progress', Icon: Play },
-  dropped: { label: 'Dropped', Icon: X }
+const STATUS_ICONS: Record<WatchStatus, LucideIcon> = {
+  watched: Eye, watchlist: Bookmark, in_progress: Play, dropped: X,
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const cfg = STATUS_BADGES[status]
-  if (!cfg) return null
-  const { label, Icon } = cfg
+function StatusBadge({ status }: { status: WatchStatus }) {
+  const Icon = STATUS_ICONS[status]
+  if (!Icon) return null
   return (
-    <div role="status" className="inline-flex items-center gap-1 rounded-full bg-black/65 px-1.5 py-0.5">
+    <div className="inline-flex items-center gap-1 rounded-full bg-black/65 px-1.5 py-0.5">
       <Icon className="h-2.5 w-2.5 text-white/80" />
-      <span className="text-[10px] font-mono text-white font-medium">{label}</span>
+      <span className="text-[10px] font-mono text-white font-medium">{statusLabel(status)}</span>
     </div>
   )
 }
 
-// Controlled `open` so Radix's own pointer listeners on the Trigger are the single
-// source of truth. A previous lazy-mount approach (wrapper span + `defaultOpen`)
-// could leave the portal content visible: when the card lost `group:hover`, the
-// action row's CSS transitioned to `opacity-0 pointer-events-none` mid-hover, and
-// the wrapper's `onPointerLeave` didn't reliably fire - so re-entering the card
-// without crossing a button would still surface the stale tooltip.
-function HoverTooltip({ label, children }: { label: string; children: React.ReactElement }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <Tooltip open={open} onOpenChange={setOpen} delayDuration={0}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-export function MediaCardSkeleton({ width = 160 }: { width?: number }) {
+export function MediaCardSkeleton({ width }: { width?: number }) {
   return (
     <div className="flex-shrink-0 rounded-lg overflow-hidden bg-secondary ring-1 ring-border/40" style={{ width }}>
       <div className="relative w-full aspect-[2/3]">

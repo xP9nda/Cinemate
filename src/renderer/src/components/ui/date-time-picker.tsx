@@ -4,7 +4,8 @@ import { CalendarIcon, Clock } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from './popover'
 import { Calendar } from './calendar'
 import { Button } from './button'
-import { cn } from '../../lib/utils'
+import { useStore } from '../../lib/store'
+import { cn, dayKey, timePattern } from '../../lib/utils'
 
 interface DateTimePickerProps {
   value: Date
@@ -14,7 +15,15 @@ interface DateTimePickerProps {
 }
 
 export function DateTimePicker({ value, onChange, allowFuture = false, className }: DateTimePickerProps) {
+  const timeFormat = useStore(s => s.settings.timeFormat)
   const [open, setOpen] = useState(false)
+
+  // The calendar only blocks future days. A time later today is put right on closing,
+  // not while typing: the day may still be about to change.
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next && !allowFuture && dayKey(value) === dayKey() && value.getTime() > Date.now()) onChange(new Date())
+  }
 
   const setDate = (day: Date | undefined) => {
     if (!day) return
@@ -39,18 +48,14 @@ export function DateTimePicker({ value, onChange, allowFuture = false, className
   const clampMinute = (n: number) => Math.max(0, Math.min(59, n))
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
           variant="outline"
-          className={cn(
-            'w-full justify-start text-left font-normal',
-            !value && 'text-muted-foreground',
-            className
-          )}
+          className={cn('w-full justify-start text-left font-normal', className)}
         >
           <CalendarIcon className="mr-2 h-4 w-4 opacity-60" />
-          {value ? format(value, 'MMM d, yyyy') + ' at ' + format(value, 'h:mm a') : 'Pick a date and time'}
+          {format(value, `MMM d, yyyy 'at' ${timePattern(timeFormat)}`)}
         </Button>
       </PopoverTrigger>
 
@@ -58,9 +63,10 @@ export function DateTimePicker({ value, onChange, allowFuture = false, className
         <Calendar
           mode="single"
           selected={value}
+          defaultMonth={value}
           onSelect={setDate}
           disabled={allowFuture ? undefined : { after: new Date() }}
-          initialFocus
+          autoFocus
         />
 
         {/* Time row */}
@@ -87,7 +93,7 @@ export function DateTimePicker({ value, onChange, allowFuture = false, className
               aria-label="Minute"
             />
           </div>
-          <Button size="sm" variant="ghost" className="text-xs h-7 px-2" onClick={() => setOpen(false)}>
+          <Button size="sm" variant="ghost" className="text-xs h-7 px-2" onClick={() => handleOpenChange(false)}>
             Done
           </Button>
         </div>

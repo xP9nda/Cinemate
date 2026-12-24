@@ -6,19 +6,17 @@ import type { RatingSystem } from '../../types'
 interface RatingInputProps {
   value: number | null
   onChange: (v: number | null) => void
-  system?: RatingSystem
-  size?: 'sm' | 'md' | 'lg'
+  system: RatingSystem
+  size?: 'sm' | 'md'
   className?: string
-  readOnly?: boolean
 }
 
-export function RatingInput({ value, onChange, system = '10star', size = 'md', className, readOnly }: RatingInputProps) {
+export function RatingInput({ value, onChange, system, size = 'md', className }: RatingInputProps) {
   const [hover, setHover] = useState<number | null>(null)
 
   const max = system === '5star' ? 5 : 10
   const halfStars = system === '5star'
-  const starSizeClass = size === 'sm' ? 'h-3.5 w-3.5' : size === 'lg' ? 'h-6 w-6' : 'h-5 w-5'
-  const starSizePx = size === 'sm' ? 14 : size === 'lg' ? 24 : 20
+  const starSizeClass = size === 'sm' ? 'h-3.5 w-3.5' : 'h-5 w-5'
 
   const displayValue = hover ?? value ?? 0
 
@@ -33,29 +31,20 @@ export function RatingInput({ value, onChange, system = '10star', size = 'md', c
 
   const displayLabel = hover !== null
     ? `${hover}/${max}`
-    : value !== null
+    : value != null
       ? `${value}/${max}`
       : null
 
-  const handleClick = (e: React.MouseEvent<HTMLButtonElement>, star: number) => {
-    if (readOnly) return
-    if (halfStars) {
-      const rect = e.currentTarget.getBoundingClientRect()
-      const v = (e.clientX - rect.left) < rect.width / 2 ? star - 0.5 : star
-      onChange(value === v ? null : v)
-    } else {
-      onChange(value === star ? null : star)
-    }
+  const valueAt = (e: React.MouseEvent<HTMLButtonElement>, star: number): number => {
+    if (!halfStars) return star
+    const rect = e.currentTarget.getBoundingClientRect()
+    return e.clientX - rect.left < rect.width / 2 ? star - 0.5 : star
   }
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLButtonElement>, star: number) => {
-    if (readOnly) return
-    if (halfStars) {
-      const rect = e.currentTarget.getBoundingClientRect()
-      setHover((e.clientX - rect.left) < rect.width / 2 ? star - 0.5 : star)
-    } else {
-      setHover(star)
-    }
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>, star: number) => {
+    // A key press has no position. It picks the whole star, and its half when pressed again.
+    const picked = e.detail > 0 ? valueAt(e, star) : halfStars && value === star ? star - 0.5 : star
+    onChange(value === picked ? null : picked)
   }
 
   return (
@@ -63,7 +52,7 @@ export function RatingInput({ value, onChange, system = '10star', size = 'md', c
       className={cn('flex items-center gap-0.5', className)}
       role="group"
       aria-label={`Rating: ${value ?? 'Not rated'} out of ${max}`}
-      onMouseLeave={() => !readOnly && setHover(null)}
+      onMouseLeave={() => setHover(null)}
     >
       {Array.from({ length: max }, (_, i) => i + 1).map((star) => {
         const fill = getStarFill(star)
@@ -72,15 +61,13 @@ export function RatingInput({ value, onChange, system = '10star', size = 'md', c
             key={star}
             type="button"
             className={cn(
-              'relative flex-shrink-0 transition-transform duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm',
-              readOnly ? 'cursor-default' : 'cursor-pointer hover:scale-110 active:scale-95'
+              starSizeClass,
+              'relative flex-shrink-0 transition-transform duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm cursor-pointer hover:scale-110 active:scale-95'
             )}
-            style={{ width: starSizePx, height: starSizePx }}
-            disabled={readOnly}
-            aria-label={`Rate ${halfStars ? star - 0.5 : star} to ${star} out of ${max}`}
+            aria-label={`Rate ${star} out of ${max}`}
+            aria-pressed={value != null && Math.ceil(value) === star}
             onClick={(e) => handleClick(e, star)}
-            onMouseMove={(e) => handleMouseMove(e, star)}
-            onMouseEnter={() => { if (!readOnly && !halfStars) setHover(star) }}
+            onMouseMove={(e) => setHover(valueAt(e, star))}
           >
             {fill === 'half' ? (
               <>
@@ -110,7 +97,7 @@ export function RatingInput({ value, onChange, system = '10star', size = 'md', c
         {displayLabel && (
           <span className="text-xs text-muted-foreground tabular-nums leading-none">{displayLabel}</span>
         )}
-        {value != null && !readOnly && hover === null && (
+        {value != null && hover === null && (
           <button
             type="button"
             onClick={() => onChange(null)}

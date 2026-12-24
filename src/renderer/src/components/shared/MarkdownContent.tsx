@@ -28,10 +28,8 @@ function parseInline(text: string, prefix: string): InlineNode[] {
     } else if (m[4] !== undefined) {
       nodes.push(<code key={k} className="bg-secondary/80 text-foreground rounded px-1 py-0.5 text-xs font-mono">{m[4]}</code>)
     } else if (m[5] !== undefined) {
-      const url = m[6]
       nodes.push(
-        <a key={k} className="text-primary underline underline-offset-2 hover:opacity-80 cursor-pointer"
-          onClick={(e) => { e.preventDefault(); window.open(url, '_blank') }}>
+        <a key={k} href={m[6]} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 hover:opacity-80">
           {m[5]}
         </a>
       )
@@ -104,8 +102,10 @@ function parseBlocks(md: string): MDBlock[] {
       blocks.push({ t: 'bq', text: qlines.join('\n') }); continue
     }
 
-    // Paragraph: consume consecutive non-block lines
-    const plines: string[] = []
+    // Paragraph: this line whatever it holds ("# " alone is no heading), then every
+    // one after it up to the next block.
+    const plines = [raw]
+    i++
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
@@ -118,7 +118,7 @@ function parseBlocks(md: string): MDBlock[] {
       plines.push(lines[i])
       i++
     }
-    if (plines.length) blocks.push({ t: 'p', lines: plines })
+    blocks.push({ t: 'p', lines: plines })
   }
 
   return blocks
