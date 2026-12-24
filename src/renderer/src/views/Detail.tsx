@@ -80,10 +80,9 @@ function refreshRuntimes(libId: string, seasons: TMDbSeason[]): void {
 
 /**
  * Movies have no regular/guest distinction (guests stays empty). For TV,
- * credits.cast is TMDb's curated main cast (the series regulars), while
- * aggregate_credits aggregates everyone who appeared across all episodes - so
- * anyone in aggregate but not in credits is a guest/recurring player. Episode
- * counts come from aggregate for both groups.
+ * credits.cast is the main cast of the latest season only, while aggregate_credits
+ * has everyone who appeared in any episode. Whoever was in at least half of them is
+ * a regular too: a lead who left before the last season is no guest star.
  */
 function castOf(movie: TMDbMovie | null, tv: TMDbTV | null): { regulars: CastMember[]; guests: CastMember[] } {
   const main = ((movie ?? tv)?.credits?.cast ?? []).map((c) => ({
@@ -96,10 +95,11 @@ function castOf(movie: TMDbMovie | null, tv: TMDbTV | null): { regulars: CastMem
   if (everyone.length === 0) return { regulars: main, guests: [] }
   if (main.length === 0) return { regulars: everyone, guests: [] }
   const mainIds = new Set(main.map((c) => c.id))
+  const isRegular = (c: CastMember) => mainIds.has(c.id) || c.episodeCount! >= tv!.number_of_episodes / 2
   return {
-    regulars: everyone.filter((c) => mainIds.has(c.id)),
+    regulars: everyone.filter(isRegular),
     guests: everyone
-      .filter((c) => !mainIds.has(c.id))
+      .filter((c) => !isRegular(c))
       .sort((a, b) => (b.episodeCount ?? 0) - (a.episodeCount ?? 0)),
   }
 }
