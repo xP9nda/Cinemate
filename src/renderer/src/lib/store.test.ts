@@ -92,6 +92,44 @@ describe('show status', () => {
   })
 })
 
+describe('rewatching', () => {
+  it('from an earlier date counts what was played since, and can be undone', async () => {
+    const watched = showWatched('watched', { '1:1': 3, '1:2': 50 })
+    watched.tvProgress!['1:2'].rating = 9
+    start([watched], [play('1:1', 60), play('1:2', 50), play('1:1', 3)])
+
+    await useStore.getState().startRewatch(TARGET, daysAgo(7))
+    expect(entry()).toMatchObject({ status: 'in_progress', rewatchStartedAt: daysAgo(7) })
+    expect(entry().tvProgress!['1:1'].watchedAt).toBe(play('1:1', 3).watchedAtDT)
+    expect(entry().tvProgress!['1:2']).toMatchObject({ watchedAt: null, rating: 9 })
+
+    await useStore.getState().undoRewatch(TARGET)
+    expect(entry()).toMatchObject({ status: 'watched', rewatchStartedAt: undefined })
+    expect(entry().tvProgress!['1:2'].watchedAt).toBe(play('1:2', 50).watchedAtDT)
+  })
+
+  it('is over at once when everything was already played since then', async () => {
+    start([showWatched('watched', { '1:1': 3, '1:2': 2 })], [play('1:1', 3), play('1:2', 2)])
+    await useStore.getState().startRewatch(TARGET, daysAgo(7))
+    expect(entry().status).toBe('watched')
+  })
+
+  it("never starts in the future, where new plays wouldn't count", async () => {
+    start([showWatched('watched', { '1:1': 3 })], [play('1:1', 3)])
+    await useStore.getState().startRewatch(TARGET, Date.now() + DAY)
+    expect(entry().rewatchStartedAt).toBeLessThanOrEqual(Date.now())
+  })
+
+  it("doesn't fall back on a play from before it when one of its own is removed", async () => {
+    start([showWatched('watched', { '1:1': 50 })], [play('1:1', 50)])
+    await useStore.getState().startRewatch(TARGET, daysAgo(7))
+    await log(play('1:1', 1))
+    await useStore.getState().removeHistory(play('1:1', 1).id)
+    expect(entry().tvProgress?.['1:1']?.watchedAt ?? null).toBeNull()
+    expect(entry().status).toBe('in_progress')
+  })
+})
+
 describe('plays', () => {
   it('that are older than the last one leave its date alone', async () => {
     await log(play('1:1', 1))

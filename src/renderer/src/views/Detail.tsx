@@ -12,9 +12,9 @@ import { useStore } from '../lib/store'
 import { keyCrewGroups, type CrewGroup } from '../lib/credits'
 import { catalogFromSeasons, type MediaTarget } from '../lib/mediaActions'
 import { averageRuntime, isRewatching, playMinutes, showRuntime, watchedOf } from '../lib/mediaStats'
-import { isEpisodeRewatch, playsOf } from '../lib/plays'
+import { isEpisodeRewatch, latestEpisodePlays, playsOf } from '../lib/plays'
 import {
-  cn, backdropUrl, posterUrl, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, mediaLabel,
+  cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, mediaLabel,
   releaseYear, statusLabel, fmtRating, fmtRelative, parseImportDate, effectiveRating, timePattern
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
@@ -33,7 +33,9 @@ import { ScrollArea } from '../components/ui/scroll-area'
 import { Separator } from '../components/ui/separator'
 import { Popover, PopoverContent, PopoverAnchor, PopoverTrigger } from '../components/ui/popover'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '../components/ui/dropdown-menu'
+import { DateTimePicker } from '../components/ui/date-time-picker'
 import { Input } from '../components/ui/input'
+import { Label } from '../components/ui/label'
 import { Textarea } from '../components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog'
@@ -142,6 +144,7 @@ export function Detail() {
   const [markAllConfirm, setMarkAllConfirm] = useState(false)
   const [dropConfirm, setDropConfirm] = useState(false)
   const [rewatchConfirm, setRewatchConfirm] = useState(false)
+  const [rewatchFrom, setRewatchFrom] = useState(() => new Date())
   const [resetCacheConfirm, setResetCacheConfirm] = useState(false)
   const [resettingCache, setResettingCache] = useState(false)
   // Cache size is read off the in-memory map (not reactive), so refresh it
@@ -282,9 +285,11 @@ export function Detail() {
   }
 
   const handleStartRewatch = async () => {
-    await startRewatch(target)
+    await startRewatch(target, rewatchFrom.getTime())
     setRewatchConfirm(false)
-    toast.success(`Rewatching ${title} from the start`)
+    toast.success(dayKey(rewatchFrom) === dayKey()
+      ? `Rewatching ${title} from the start`
+      : `Rewatching ${title} since ${fmtDate(rewatchFrom.getTime())}`)
   }
 
   const handleUndoRewatch = async () => {
@@ -361,6 +366,7 @@ export function Detail() {
   // Total time invested, counting every logged play (so rewatches add up).
   const totalTimeInvested = mediaHistory.reduce((sum, h) => sum + playMinutes(entry, h.episodeKey), 0)
   const rewatchPlays = mediaHistory.filter(h => h.isRewatch).length
+  const alreadyRewatched = latestEpisodePlays(watchHistory, libId, rewatchFrom.getTime()).size
   const episodePlays = playsEpisode ? playsOf(watchHistory, `${libId}::${epKeyOf(playsEpisode)}`) : []
 
   return (
@@ -542,7 +548,7 @@ export function Detail() {
                           Undo Rewatch
                         </DropdownMenuItem>
                       ) : (entry?.status === 'watched' || entry?.status === 'in_progress') && (
-                        <DropdownMenuItem onClick={() => setRewatchConfirm(true)}>
+                        <DropdownMenuItem onClick={() => { setRewatchFrom(new Date()); setRewatchConfirm(true) }}>
                           <Repeat2 className="h-3.5 w-3.5" />
                           Rewatch
                         </DropdownMenuItem>
@@ -957,7 +963,18 @@ export function Detail() {
         onConfirm={handleStartRewatch}
         onClose={() => setRewatchConfirm(false)}
       >
-        This resets all episode progress so you can watch {title} again from the start. Your watch history ({mediaHistory.length} {mediaHistory.length === 1 ? 'play' : 'plays'}), ratings, and total watch time are kept.
+        <p>
+          This resets all episode progress so you can watch {title} again from the start. Your watch history ({mediaHistory.length} {mediaHistory.length === 1 ? 'play' : 'plays'}), ratings, and total watch time are kept.
+        </p>
+        <div className="space-y-1.5">
+          <Label>Rewatch started</Label>
+          <DateTimePicker value={rewatchFrom} onChange={setRewatchFrom} className="text-foreground" />
+          {alreadyRewatched > 0 && (
+            <p className="text-xs">
+              {alreadyRewatched} episode{alreadyRewatched !== 1 ? 's' : ''} logged since then will count as already rewatched.
+            </p>
+          )}
+        </div>
       </ConfirmDialog>
 
       <ConfirmDialog

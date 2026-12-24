@@ -412,22 +412,25 @@ export class MediaActions {
   }
 
   /**
-   * Start rewatching a show: every watched marker is cleared and the show returns to
-   * Up Next. Episode and season ratings, per-episode notes, the overall rating/review
-   * and the entire watch history are kept - a rewatch builds on the record rather
-   * than erasing it. No-op for movies (no episode progress - rewatching a movie is
-   * just logging another play).
+   * Start rewatching a show from `startedAt` (now by default): episodes played since
+   * then count as already rewatched, every other watched marker is cleared, and the
+   * show returns to Up Next. Episode and season ratings, per-episode notes, the
+   * overall rating/review and the entire watch history are kept - a rewatch builds
+   * on the record rather than erasing it. No-op for movies (no episode progress -
+   * rewatching a movie is just logging another play).
    */
-  async startRewatch(target: MediaTarget): Promise<void> {
+  async startRewatch(target: MediaTarget, startedAt = Date.now()): Promise<void> {
     const { library, watchHistory } = this.get()
     const entry = library[idOf(target)]
     if (!entry || entry.mediaType === 'movie') return
     // The boundary keeps the prior run's plays (kept in history for all-time totals)
     // out of current progress - removing a freshly logged rewatch play then can't
-    // fall back onto an older, pre-rewatch play.
-    const rewatchStartedAt = Date.now()
+    // fall back onto an older, pre-rewatch play. A future one would ignore new plays.
+    const rewatchStartedAt = Math.min(startedAt, Date.now())
     const tvProgress = progressFromPlays(entry, watchHistory, rewatchStartedAt)
     await this.get().setLibraryEntry({ ...entry, status: 'in_progress', tvProgress, rewatchStartedAt })
+    // A rewatch that began in the past may be finished already.
+    if (Object.values(tvProgress).some((p) => p.watchedAt)) await this.settle(target)
   }
 
   /**
