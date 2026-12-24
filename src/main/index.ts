@@ -29,12 +29,13 @@ function metaPath(): string {
 
 interface Meta { dataDir?: string; theme?: 'dark' | 'light' | 'system' }
 
-// Read once: every storage call needs the data folder.
+// Read once: every storage call needs the data folder. A failed read isn't kept, or a
+// file that is locked for a moment would hide a moved library until the next start.
 let meta: Meta | null = null
 
 function loadMeta(): Meta {
   if (!meta) {
-    try { meta = JSON.parse(readFileSync(metaPath(), 'utf-8')) as Meta } catch { meta = {} }
+    try { meta = JSON.parse(readFileSync(metaPath(), 'utf-8')) as Meta } catch { return {} }
   }
   return meta
 }
