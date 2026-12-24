@@ -1,13 +1,13 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, List as ListIcon, Trash2, Edit2, Film, Search, ArrowUp, ArrowDown, Zap, ArrowUpDown } from 'lucide-react'
+import { Plus, List as ListIcon, Trash2, Edit2, Film, Search, Zap, ArrowUpDown } from 'lucide-react'
 import { useStore } from '../lib/store'
 import { isEpisodeItem, parseEpisodeItem } from '../lib/mediaStats'
 import { uid, posterUrl, readChoice, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
+import { SortDirection, type SortDir } from '../components/shared/SortDirection'
 import { EmptyState } from '../components/shared/EmptyState'
 import { stripMarkdown } from '../components/shared/MarkdownContent'
 import { ListFormModal } from '../components/shared/ListFormModal'
@@ -18,7 +18,6 @@ import { toast } from 'sonner'
 import type { CustomList, ListRules } from '../types'
 
 type ListSortKey = 'createdAt' | 'name' | 'itemCount'
-type SortDir = 'asc' | 'desc'
 
 const LS = {
   search: 'cinemate-lists-search',
@@ -133,19 +132,7 @@ export function Lists() {
               <SelectItem value="itemCount">Item Count</SelectItem>
             </SelectContent>
           </Select>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="icon-sm"
-                variant="secondary"
-                onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                aria-label="Toggle sort direction"
-              >
-                {sortDir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{sortDir === 'asc' ? 'Ascending' : 'Descending'}</TooltipContent>
-          </Tooltip>
+          <SortDirection value={sortDir} onChange={setSortDir} />
           <Button size="sm" onClick={() => setCreateOpen(true)} className="gap-1.5">
             <Plus className="h-3.5 w-3.5" /> New List
           </Button>

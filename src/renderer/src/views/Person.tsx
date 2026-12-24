@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Cake, Cross, MapPin, ExternalLink, Search, Film, SearchX } from 'lucide-react'
+import { ArrowLeft, Cake, Cross, MapPin, Search, Film, SearchX } from 'lucide-react'
 import { getPerson } from '../lib/tmdb'
 import { cn, profileUrl, fmtDate, ageInYears } from '../lib/utils'
 import {
@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { EmptyState } from '../components/shared/EmptyState'
 import { MediaCard } from '../components/shared/MediaCard'
 import { PosterGrid } from '../components/shared/PosterGrid'
+import { ExternalLinks } from '../components/shared/ExternalLinks'
 import type { TMDbPersonDetails } from '../types'
 
 const SORT_LABELS: Record<CreditSort, string> = {
@@ -86,21 +87,6 @@ export function Person() {
   const movieCount = credits.filter((c) => c.mediaType === 'movie').length
   const showCount = credits.filter((c) => c.mediaType === 'tv').length
 
-  // External links surfaced from the TMDb response (homepage, IMDb, socials).
-  // People use /name/ on IMDb (vs. /title/ for titles) and /person/ on TMDb.
-  const ext = person.external_ids
-  const imdbId = person.imdb_id ?? ext?.imdb_id
-  const externalLinks: { label: string; href: string }[] = []
-  if (person.homepage) externalLinks.push({ label: 'Official Site', href: person.homepage })
-  if (imdbId) externalLinks.push({ label: 'IMDb', href: `https://www.imdb.com/name/${imdbId}/` })
-  externalLinks.push({ label: 'TMDb', href: `https://www.themoviedb.org/person/${person.id}` })
-  if (ext?.instagram_id) externalLinks.push({ label: 'Instagram', href: `https://www.instagram.com/${ext.instagram_id}` })
-  if (ext?.twitter_id) externalLinks.push({ label: 'X', href: `https://twitter.com/${ext.twitter_id}` })
-  if (ext?.tiktok_id) externalLinks.push({ label: 'TikTok', href: `https://www.tiktok.com/@${ext.tiktok_id}` })
-  if (ext?.youtube_id) externalLinks.push({ label: 'YouTube', href: ext.youtube_id.startsWith('UC') ? `https://www.youtube.com/channel/${ext.youtube_id}` : `https://www.youtube.com/${ext.youtube_id}` })
-  if (ext?.facebook_id) externalLinks.push({ label: 'Facebook', href: `https://www.facebook.com/${ext.facebook_id}` })
-  if (ext?.wikidata_id) externalLinks.push({ label: 'Wikidata', href: `https://www.wikidata.org/wiki/${ext.wikidata_id}` })
-
   return (
     <ScrollArea className="h-full">
       <div className="view-container p-6 max-w-5xl mx-auto">
@@ -170,22 +156,12 @@ export function Person() {
               )}
             </div>
 
-            {externalLinks.length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-3">
-                {externalLinks.map((link) => (
-                  <a
-                    key={link.label}
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    {link.label}
-                  </a>
-                ))}
-              </div>
-            )}
+            <ExternalLinks
+              path={`person/${person.id}`}
+              homepage={person.homepage}
+              imdbId={person.imdb_id ?? person.external_ids?.imdb_id}
+              ids={person.external_ids}
+            />
 
             {bio && (
               <div className="mt-4">

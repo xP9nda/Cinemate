@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Grid, List, ArrowUp, ArrowDown, Search, Trash2, Edit2, MoreHorizontal, BookOpen, Star, Filter, ArrowUpDown, RotateCcw, Undo2
+  Grid, List, Search, Trash2, Edit2, MoreHorizontal, BookOpen, Star, Filter, ArrowUpDown, RotateCcw, Undo2
 } from 'lucide-react'
 import { useStore } from '../lib/store'
 import {
@@ -20,8 +20,8 @@ import { PosterGrid } from '../components/shared/PosterGrid'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { ContinueWatchingCard } from '../components/shared/ContinueWatchingCard'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
+import { SortDirection, type SortDir } from '../components/shared/SortDirection'
 import { MediaStatsBar } from '../components/shared/MediaStatsBar'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger
@@ -47,7 +47,6 @@ const TAB_VALUES = STATUS_TABS.map((t) => t.value)
 type SortKey = 'title' | 'rating' | 'year' | 'addedDate' | 'watchedDate' | 'timeRemaining' | 'episodesRemaining'
 type MediaFilter = 'all' | 'movie' | 'tv' | 'anime'
 type ViewMode = 'grid' | 'list'
-type SortDir = 'asc' | 'desc'
 
 const LS = {
   tab: 'cinemate-library-tab',
@@ -254,19 +253,7 @@ export function Library() {
             </SelectContent>
           </Select>
           <div className="flex items-center gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon-sm"
-                  variant="secondary"
-                  onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                  aria-label="Toggle sort direction"
-                >
-                  {sortDir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{sortDir === 'asc' ? 'Ascending' : 'Descending'}</TooltipContent>
-            </Tooltip>
+            <SortDirection value={sortDir} onChange={setSortDir} />
             {tab !== 'in_progress' && (
               <>
                 <Button size="icon-sm" variant={view === 'grid' ? 'default' : 'ghost'} onClick={() => setView('grid')} aria-label="Grid view" aria-pressed={view === 'grid'}>

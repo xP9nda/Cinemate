@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Trash2, Film, Tv, Search, ArrowUp, ArrowDown, Zap, RefreshCw, Star, MessageSquare, Repeat2, Filter, ArrowUpDown, Edit2 } from 'lucide-react'
+import { ArrowLeft, Trash2, Film, Tv, Search, Zap, RefreshCw, Star, MessageSquare, Repeat2, Filter, ArrowUpDown, Edit2 } from 'lucide-react'
 import { useStore } from '../lib/store'
 import { useMediaStats, isEpisodeItem, parseEpisodeItem } from '../lib/mediaStats'
 import { playsOf } from '../lib/plays'
@@ -12,6 +12,7 @@ import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
+import { SortDirection, type SortDir } from '../components/shared/SortDirection'
 import { Badge } from '../components/ui/badge'
 import { EmptyState } from '../components/shared/EmptyState'
 import { MediaCard } from '../components/shared/MediaCard'
@@ -24,7 +25,6 @@ import { toast } from 'sonner'
 
 type ItemSortKey = 'order' | 'title' | 'year' | 'rating' | 'watchedDate' | 'addedDate'
 type MediaFilter = 'all' | 'movie' | 'tv' | 'anime' | 'episode'
-type SortDir = 'asc' | 'desc'
 
 const LS = {
   search: 'cinemate-list-detail-search',
@@ -342,19 +342,7 @@ export function ListDetail() {
                 <SelectItem value="addedDate">Date Added</SelectItem>
               </SelectContent>
             </Select>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon-sm"
-                  variant="secondary"
-                  onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                  aria-label="Toggle sort direction"
-                >
-                  {sortDir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{sortDir === 'asc' ? 'Ascending' : 'Descending'}</TooltipContent>
-            </Tooltip>
+            <SortDirection value={sortDir} onChange={setSortDir} />
           </div>
         )}
 

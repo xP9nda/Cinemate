@@ -3,7 +3,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   ArrowLeft, Star, Clock, Calendar, Tv, Bookmark, Plus, Check, Clapperboard,
   ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, X, Ban, Zap,
-  ExternalLink, MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap, type LucideIcon
+  MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap, type LucideIcon
 } from 'lucide-react'
 
 import { getMovie, getRegularSeasons, getTV } from '../lib/tmdb'
@@ -24,6 +24,7 @@ import { Progress } from '../components/ui/progress'
 import { RatingInput } from '../components/shared/RatingInput'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { CastRow, type CastMember } from '../components/shared/CastRow'
+import { ExternalLinks } from '../components/shared/ExternalLinks'
 import { SpoilerText } from '../components/shared/SpoilerText'
 import { MediaCard } from '../components/shared/MediaCard'
 import { WhereToWatch } from '../components/shared/WhereToWatch'
@@ -226,18 +227,8 @@ export function Detail() {
   const runtime = movie?.runtime
   const status = movie?.status ?? tv?.status
 
-  // External links surfaced from the TMDb response (homepage, IMDb, socials).
-  const ext = movie?.external_ids ?? tv?.external_ids
-  const homepage = movie?.homepage ?? tv?.homepage
-  const imdbId = movie?.imdb_id ?? ext?.imdb_id
-  const externalLinks: { label: string; href: string }[] = []
-  if (homepage) externalLinks.push({ label: 'Official Site', href: homepage })
-  if (imdbId) externalLinks.push({ label: 'IMDb', href: `https://www.imdb.com/title/${imdbId}/` })
-  externalLinks.push({ label: 'TMDb', href: `https://www.themoviedb.org/${mediaType === 'movie' ? 'movie' : 'tv'}/${tmdbId}` })
-  if (ext?.wikidata_id) externalLinks.push({ label: 'Wikidata', href: `https://www.wikidata.org/wiki/${ext.wikidata_id}` })
-  if (ext?.facebook_id) externalLinks.push({ label: 'Facebook', href: `https://www.facebook.com/${ext.facebook_id}` })
-  if (ext?.instagram_id) externalLinks.push({ label: 'Instagram', href: `https://www.instagram.com/${ext.instagram_id}` })
-  if (ext?.twitter_id) externalLinks.push({ label: 'X', href: `https://twitter.com/${ext.twitter_id}` })
+  const externalIds = movie?.external_ids ?? tv?.external_ids
+  const imdbId = movie?.imdb_id ?? externalIds?.imdb_id
 
   // Key crew (director / creator / writers / music / camera). A show has no
   // single director, so its `created_by` fills that slot instead.
@@ -446,22 +437,12 @@ export function Detail() {
                   />
                 )}
               </div>
-              {externalLinks.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-3">
-                  {externalLinks.map((link) => (
-                    <a
-                      key={link.label}
-                      href={link.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      {link.label}
-                    </a>
-                  ))}
-                </div>
-              )}
+              <ExternalLinks
+                path={`${cacheType}/${tmdbId}`}
+                homepage={movie?.homepage ?? tv?.homepage}
+                imdbId={imdbId}
+                ids={externalIds}
+              />
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {genres.map((g) => <Badge key={g.id} variant="outline" className="text-xs">{g.name}</Badge>)}
               </div>
