@@ -3,7 +3,7 @@ import { inReleaseOrder } from './releases'
 import { mapLimit } from './utils'
 import type {
   TMDbMovie, TMDbTV, TMDbSeason, TMDbSearchResult, TMDbRelease, TMDbWatch,
-  TMDbSeries, TMDbGenre, TMDbPerson, TMDbPersonDetails
+  TMDbSeries, TMDbGenre, TMDbPerson, TMDbPersonDetails, TMDbProvider
 } from '../types'
 
 const BASE = 'https://api.themoviedb.org/3'
@@ -299,6 +299,32 @@ export async function getTVGenres(): Promise<{ genres: TMDbGenre[] }> {
 export async function getCountries(): Promise<string[]> {
   return apiFetch('/watch/providers/regions', {}, TTL.genres,
     (answer: { results: Array<{ iso_3166_1: string }> }) => answer.results.map((r) => r.iso_3166_1))
+}
+
+// Streaming services
+export interface StreamingService { id: number; name: string; rank: number }
+
+// These only rent and sell. Asked what streams on one of them, TMDb answers with what
+// can be rented there and streams anywhere.
+// shortcut: found in the offers of 400 titles in every country, add a shop when one turns up in the list
+const SHOPS = new Set([
+  2, 3, 7, 10, 20, 35, 40, 58, 60, 61, 71, 130, 133, 140, 178, 192, 331, 423, 426, 436, 622, 697,
+  1856, 1993, 2102, 2209, 2286, 2307, 2601, 2671, 2784,
+])
+// The same service once more, as an extra inside another one. Half of TMDb's list.
+const ADD_ON = /(amazon|apple tv|roku premium) channel\s*$/i
+
+/** The streaming services in a country, most used first. */
+export async function getStreamingServices(type: 'all' | 'movie' | 'tv', region: string): Promise<StreamingService[]> {
+  if (type === 'all') {
+    const lists = await Promise.all([getStreamingServices('movie', region), getStreamingServices('tv', region)])
+    return [...new Map(lists.flat().map((s) => [s.id, s])).values()].sort((a, b) => a.rank - b.rank)
+  }
+  type Answer = { results: Array<TMDbProvider & { display_priorities: Record<string, number> }> }
+  return apiFetch(`/watch/providers/${type}`, { watch_region: region }, TTL.genres, ({ results }: Answer) => results
+    .filter((p) => !SHOPS.has(p.provider_id) && !ADD_ON.test(p.provider_name))
+    .map((p) => ({ id: p.provider_id, name: p.provider_name.trim(), rank: p.display_priorities[region] }))
+    .sort((a, b) => a.rank - b.rank))
 }
 
 // Import helpers - lightweight fetches (no heavy append_to_response)

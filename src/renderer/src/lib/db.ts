@@ -493,6 +493,7 @@ function labelForCacheEntry(
   if (path.startsWith('/genre/')) return { label: path.includes('movie') ? 'Movie Genres' : 'TV Genres' }
   if (path === '/watch/providers/regions') return { label: 'Countries' }
   if (path === '/library/people') return { label: 'Cast and directors', sublabel: 'Of every title you have seen' }
+  if (path.startsWith('/watch/')) return { label: 'Streaming Services', sublabel: path.includes('movie') ? 'Movies' : 'TV Shows' }
 
   if (path.startsWith('/trending/')) {
     const [, , type, period] = path.split('/')
