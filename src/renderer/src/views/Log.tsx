@@ -2,22 +2,26 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Clock, Trash2, Star, Search, CheckSquare, Square, X, Filter, Edit2, Repeat2, CalendarDays, Grid, List as ListIcon, MessageSquare, Tv, MonitorPlay, Film, Tag, Plus, Check, ListPlus, ArrowUpDown, Clapperboard, Calendar as CalendarIcon } from 'lucide-react'
 import { useStore } from '../lib/store'
-import { cn, posterUrl, fmtDate, fmtRating, fmtRelative, fmtRuntime, uid, resolvePageSize, DEFAULT_PAGINATION, effectiveRating } from '../lib/utils'
+import {
+  cn, posterUrl, dayKey, episodeLabel, fmtDate, fmtRating, fmtRelative, fmtRuntime, timePattern, normalizeTag,
+  readChoice, resolvePageSize, DEFAULT_PAGINATION, GENRE_NAMES, effectiveRating
+} from '../lib/utils'
 import { playMinutes } from '../lib/mediaStats'
+import { playsOf } from '../lib/plays'
 import { EmptyState } from '../components/shared/EmptyState'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover'
-import { Calendar } from '../components/ui/calendar'
+import { DatePicker } from '../components/ui/date-picker'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { format, startOfWeek } from 'date-fns'
 import { toast } from 'sonner'
+import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { LogEntryModal } from '../components/shared/LogEntryModal'
 import { RatingInput } from '../components/shared/RatingInput'
-import type { LibraryEntry, WatchHistoryEntry, CustomList, RatingSystem, LogGroupBy } from '../types'
+import type { LibraryEntry, WatchHistoryEntry, CustomList, RatingSystem, TimeFormat, LogGroupBy } from '../types'
 
 // Section header label for a play, given the chosen grouping granularity. The
 // returned string is also used as the group key, so it must be unique per
@@ -95,21 +99,60 @@ const LogGroupStats = React.memo(function LogGroupStats({
   )
 })
 
-const GENRE_NAMES: Record<number, string> = {
-  28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime',
-  99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History',
-  27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi',
-  53: 'Thriller', 10752: 'War', 37: 'Western',
-  10759: 'Action & Adventure', 10762: 'Kids', 10765: 'Sci-Fi & Fantasy',
+type ViewMode = 'grid' | 'list'
+type SortOrder = 'newest' | 'oldest' | 'rating_desc' | 'rating_asc'
+
+interface LogFilters {
+  query: string
+  mediaFilter: 'all' | 'movie' | 'tv' | 'anime' | 'episode'
+  sortOrder: SortOrder
+  rewatchFilter: 'all' | 'first' | 'rewatch'
+  ratingFilter: 'all' | 'rated' | 'unrated' | `=${number}`
+  yearFilter: string
+  genreFilter: string
+  tagFilter: string
+  dateFrom: string
+  dateTo: string
+  decade: number | null      // only set by a link from the Stats page
 }
 
-type MediaFilter = 'all' | 'movie' | 'anime' | 'episode'
-type SortOrder = 'newest' | 'oldest' | 'rating_desc' | 'rating_asc'
-type RewatchFilter = 'all' | 'first' | 'rewatch'
-type RatingFilter = 'all' | 'rated' | 'unrated' | `=${number}`
-type ViewMode = 'grid' | 'list'
+const NO_FILTERS: LogFilters = {
+  query: '', mediaFilter: 'all', sortOrder: 'newest', rewatchFilter: 'all', ratingFilter: 'all',
+  yearFilter: 'all', genreFilter: 'all', tagFilter: 'all', dateFrom: '', dateTo: '', decade: null,
+}
 
+const FILTERS_LS_KEY = 'cinemate-log-filters'
 const VIEW_LS_KEY = 'cinemate-log-view'
+// What a link from the Stats page can carry in the address.
+const LINK_PARAMS = ['mediaFilter', 'sortOrder', 'rating', 'year', 'genre', 'dateFrom', 'dateTo', 'decade']
+
+function linkFilters(params: URLSearchParams): LogFilters {
+  const rating = params.get('rating')
+  const decade = params.get('decade')
+  return {
+    ...NO_FILTERS,
+    mediaFilter: (params.get('mediaFilter') as LogFilters['mediaFilter']) ?? 'all',
+    sortOrder: (params.get('sortOrder') as SortOrder) ?? 'newest',
+    ratingFilter: rating ? `=${Number(rating)}` : 'all',
+    yearFilter: params.get('year') ?? 'all',
+    genreFilter: params.get('genre') ?? 'all',
+    dateFrom: params.get('dateFrom') ?? '',
+    dateTo: params.get('dateTo') ?? '',
+    decade: decade ? Number(decade) : null,
+  }
+}
+
+function savedFilters(maxRating: number): LogFilters {
+  try {
+    const saved: LogFilters = { ...NO_FILTERS, ...JSON.parse(localStorage.getItem(FILTERS_LS_KEY) ?? '{}') }
+    // Saved while rating out of 10: nothing can match it on the 5 star scale.
+    return Number(saved.ratingFilter.slice(1)) > maxRating ? { ...saved, ratingFilter: 'all' } : saved
+  } catch {
+    return NO_FILTERS
+  }
+}
+
+const plural = (n: number): string => (n === 1 ? 'entry' : 'entries')
 
 export function Log() {
   const navigate = useNavigate()
@@ -118,15 +161,6 @@ export function Log() {
   const mediaIdParam = searchParams.get('mediaId')
   const dateParam = searchParams.get('date')
   const monthDayParam = searchParams.get('monthDay')
-  const sortOrderParam = searchParams.get('sortOrder') as SortOrder | null
-  const mediaFilterParam = searchParams.get('mediaFilter') as MediaFilter | null
-  const ratingParam = searchParams.get('rating')
-  const decadeParam = searchParams.get('decade')
-  const yearParam = searchParams.get('year')
-  const genreParam = searchParams.get('genre')
-  const dateFromParam = searchParams.get('dateFrom')
-  const dateToParam = searchParams.get('dateTo')
-  const hasUrlFilter = !!(mediaFilterParam || sortOrderParam || ratingParam || decadeParam || yearParam || genreParam || dateFromParam || dateToParam)
   const watchHistory = useStore(s => s.watchHistory)
   const library = useStore(s => s.library)
   const settings = useStore(s => s.settings)
@@ -149,37 +183,21 @@ export function Log() {
     }
   }, [watchHistory, library, repairOrphans])
 
-  const savedFilters = (): Partial<{
-    query: string; mediaFilter: MediaFilter; sortOrder: SortOrder
-    rewatchFilter: RewatchFilter; ratingFilter: RatingFilter; yearFilter: string; genreFilter: string
-    tagFilter: string; dateFrom: string; dateTo: string
-  }> => {
-    try { return JSON.parse(localStorage.getItem('cinemate-log-filters') ?? '{}') } catch { return {} }
+  const maxRating = settings.ratingSystem === '5star' ? 5 : 10
+  const [ownFilters, setOwnFilters] = useState(() => savedFilters(maxRating))
+  const linked = LINK_PARAMS.some((k) => searchParams.has(k))
+  const filters = useMemo(() => linked ? linkFilters(searchParams) : ownFilters, [linked, searchParams, ownFilters])
+  const {
+    query, mediaFilter, sortOrder, rewatchFilter, ratingFilter, yearFilter, genreFilter, tagFilter, dateFrom, dateTo, decade
+  } = filters
+  // Changing a filter by hand makes what is on screen the user's own, to come back to next time.
+  const setFilter = (patch: Partial<LogFilters>) => {
+    const next = { ...filters, ...patch }
+    setOwnFilters(next)
+    localStorage.setItem(FILTERS_LS_KEY, JSON.stringify(next))
+    if (linked) setSearchParams({}, { replace: true })
   }
-  const sf = savedFilters()
 
-  // When deep-linked from Stats/etc with filter params, start from a clean
-  // slate and apply only the linked filters; otherwise restore saved filters.
-  const baseSaved = hasUrlFilter ? ({} as typeof sf) : sf
-  const ratingFromUrl: RatingFilter | null =
-    ratingParam != null && !Number.isNaN(Number(ratingParam)) ? `=${Number(ratingParam)}` : null
-  const [query, setQuery] = useState(baseSaved.query ?? '')
-  const [mediaFilter, setMediaFilter] = useState<MediaFilter>(mediaFilterParam ?? baseSaved.mediaFilter ?? 'all')
-  const validSortOrders: SortOrder[] = ['newest', 'oldest', 'rating_desc', 'rating_asc']
-  const savedSortOrder = sortOrderParam ?? baseSaved.sortOrder ?? 'newest'
-  const [sortOrder, setSortOrder] = useState<SortOrder>(
-    validSortOrders.includes(savedSortOrder as SortOrder) ? (savedSortOrder as SortOrder) : 'newest'
-  )
-  const [rewatchFilter, setRewatchFilter] = useState<RewatchFilter>(baseSaved.rewatchFilter ?? 'all')
-  const [ratingFilter, setRatingFilter] = useState<RatingFilter>(ratingFromUrl ?? baseSaved.ratingFilter ?? 'all')
-  const [yearFilter, setYearFilter] = useState<string>(yearParam ?? baseSaved.yearFilter ?? 'all')
-  const [genreFilter, setGenreFilter] = useState<string>(genreParam ?? baseSaved.genreFilter ?? 'all')
-  const [tagFilter, setTagFilter] = useState<string>(baseSaved.tagFilter ?? 'all')
-  const [dateFrom, setDateFrom] = useState<string>(dateFromParam ?? baseSaved.dateFrom ?? '')
-  const [dateTo, setDateTo] = useState<string>(dateToParam ?? baseSaved.dateTo ?? '')
-  const [decadeFilter, setDecadeFilter] = useState<number | null>(
-    decadeParam != null && !Number.isNaN(Number(decadeParam)) ? Number(decadeParam) : null
-  )
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -187,32 +205,9 @@ export function Log() {
   const [editingEntry, setEditingEntry] = useState<WatchHistoryEntry | null>(null)
   const PAGE_SIZE = resolvePageSize(settings.pagination?.log, DEFAULT_PAGINATION.log)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
-  const [view, setView] = useState<ViewMode>(() => {
-    const v = localStorage.getItem(VIEW_LS_KEY)
-    return v === 'grid' || v === 'list' ? v : 'list'
-  })
+  const [view, setView] = useState<ViewMode>(() => readChoice(VIEW_LS_KEY, ['grid', 'list'], 'list'))
 
   useEffect(() => { localStorage.setItem(VIEW_LS_KEY, view) }, [view])
-
-  const CARD_WIDTH = 140
-  const GAP = 12
-  const [colCount, setColCount] = useState(4)
-  const observerRef = useRef<ResizeObserver | null>(null)
-
-  // Callback ref re-runs on mount/unmount of the grid container, which can
-  // happen when filters reduce results to zero (EmptyState renders instead)
-  // and then bring them back. A useEffect with [view] dep wouldn't reattach.
-  const setGridContainer = useCallback((el: HTMLDivElement | null) => {
-    observerRef.current?.disconnect()
-    observerRef.current = null
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width
-      setColCount(Math.max(1, Math.floor((w + GAP) / (CARD_WIDTH + GAP))))
-    })
-    ro.observe(el)
-    observerRef.current = ro
-  }, [])
 
   // Derive available year options from history
   const availableYears = useMemo(() => {
@@ -236,7 +231,6 @@ export function Log() {
       .map(([id, count]) => ({ id: Number(id), name: GENRE_NAMES[Number(id)], count }))
       .filter((g) => g.name)
       .sort((a, b) => b.count - a.count)
-      .slice(0, 12)
   }, [watchHistory, library])
 
   // Derive available tags (with usage counts) from history entries
@@ -250,36 +244,13 @@ export function Log() {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
   }, [watchHistory])
 
-  const maxRating = settings.ratingSystem === '5star' ? 5 : 10
-
   const filtered = useMemo(() => {
+    // The history is kept newest first.
+    if (episodeKeyParam && mediaIdParam) return [...playsOf(watchHistory, `${mediaIdParam}::${episodeKeyParam}`)]
+    if (dateParam) return watchHistory.filter((h) => dayKey(h.watchedAt) === dateParam)
+    if (monthDayParam) return watchHistory.filter((h) => dayKey(h.watchedAt).slice(5) === monthDayParam)
+
     let items = [...watchHistory]
-
-    if (episodeKeyParam && mediaIdParam) {
-      return items
-        .filter((h) => h.mediaId === mediaIdParam && h.episodeKey === episodeKeyParam)
-        .sort((a, b) => b.watchedAt - a.watchedAt)
-    }
-
-    if (dateParam) {
-      return items
-        .filter((h) => {
-          const d = new Date(h.watchedAt)
-          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-          return key === dateParam
-        })
-        .sort((a, b) => b.watchedAt - a.watchedAt)
-    }
-
-    if (monthDayParam) {
-      return items
-        .filter((h) => {
-          const d = new Date(h.watchedAt)
-          const key = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-          return key === monthDayParam
-        })
-        .sort((a, b) => b.watchedAt - a.watchedAt)
-    }
 
     if (query.trim()) {
       const q = query.toLowerCase()
@@ -329,10 +300,10 @@ export function Log() {
       items = items.filter((h) => new Date(h.watchedAt).getFullYear() === yr)
     }
 
-    if (decadeFilter != null) {
+    if (decade != null) {
       items = items.filter((h) => {
         const ry = library[h.mediaId]?.releaseYear
-        return ry != null && Math.floor(ry / 10) * 10 === decadeFilter
+        return ry != null && Math.floor(ry / 10) * 10 === decade
       })
     }
 
@@ -367,47 +338,35 @@ export function Log() {
     })
 
     return items
-  }, [watchHistory, library, query, mediaFilter, sortOrder, rewatchFilter, ratingFilter, decadeFilter, yearFilter, genreFilter, tagFilter, dateFrom, dateTo, episodeKeyParam, mediaIdParam, dateParam, monthDayParam, maxRating])
+  }, [watchHistory, library, filters, episodeKeyParam, mediaIdParam, dateParam, monthDayParam])
 
   // Reset pagination when the filter/sort criteria change - but NOT when the
   // underlying watchHistory mutates (e.g. editing a single entry). Depending on
   // `filtered` here would collapse the list back to 50 and reset scroll on every
   // edit; depending on the criteria keeps the loaded page intact across edits.
   useEffect(() => { setVisibleCount(PAGE_SIZE) }, [
-    query, mediaFilter, sortOrder, rewatchFilter, ratingFilter, yearFilter,
-    genreFilter, tagFilter, dateFrom, dateTo, decadeFilter,
-    episodeKeyParam, mediaIdParam, dateParam, monthDayParam, PAGE_SIZE,
+    filters, episodeKeyParam, mediaIdParam, dateParam, monthDayParam, PAGE_SIZE,
   ])
 
-  // Persist filters to localStorage whenever they change
-  useEffect(() => {
-    if (episodeKeyParam || mediaIdParam || dateParam || monthDayParam) return
-    localStorage.setItem('cinemate-log-filters', JSON.stringify({
-      query, mediaFilter, sortOrder, rewatchFilter, ratingFilter, yearFilter, genreFilter, tagFilter, dateFrom, dateTo
-    }))
-  }, [query, mediaFilter, sortOrder, rewatchFilter, ratingFilter, yearFilter, genreFilter, tagFilter, dateFrom, dateTo, episodeKeyParam, mediaIdParam, dateParam, monthDayParam])
-
-  const visibleFiltered = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount])
-
-  const grouped = useMemo<[string, typeof visibleFiltered][]>(() => {
+  // Each group whole, so that its totals are right even where the page ends part-way
+  // through it, and with how many of its entries the page shows.
+  const grouped = useMemo<Array<{ label: string; entries: WatchHistoryEntry[]; shown: number }>>(() => {
     const groupBy = settings.logGroupBy ?? 'month'
     // Grouping only makes sense in chronological order; for rating sorts (or when
     // grouping is turned off) fall back to a single unlabelled section.
     if ((sortOrder !== 'newest' && sortOrder !== 'oldest') || groupBy === 'none') {
-      return [['All entries', visibleFiltered]]
+      return [{ label: '', entries: filtered, shown: visibleCount }]
     }
-    // A Map preserves insertion order for every key type. A plain object would
-    // silently re-sort integer-like keys (e.g. a year "2026") into ascending
-    // numeric order, breaking the newest/oldest ordering of visibleFiltered.
-    const groups = new Map<string, typeof visibleFiltered>()
-    for (const h of visibleFiltered) {
-      const key = logGroupLabel(h.watchedAt, groupBy)
-      const arr = groups.get(key)
-      if (arr) arr.push(h)
-      else groups.set(key, [h])
+    const groups: Array<{ label: string; entries: WatchHistoryEntry[]; shown: number }> = []
+    for (const [i, h] of filtered.entries()) {
+      const label = logGroupLabel(h.watchedAt, groupBy)
+      const last = groups[groups.length - 1]
+      if (last?.label === label) last.entries.push(h)
+      else if (i >= visibleCount) break
+      else groups.push({ label, entries: [h], shown: visibleCount - i })
     }
-    return Array.from(groups)
-  }, [visibleFiltered, sortOrder, settings.logGroupBy])
+    return groups
+  }, [filtered, visibleCount, sortOrder, settings.logGroupBy])
 
   // The header stats breakdown is only legible for month-or-finer buckets; year
   // (and the unlabelled single section for "none"/rating sorts) keep the plain count.
@@ -421,13 +380,8 @@ export function Log() {
     [watchHistory, selected]
   )
 
-  const toggleSelectAll = () => {
-    if (selected.size === filtered.length) {
-      setSelected(new Set())
-    } else {
-      setSelected(new Set(filtered.map((h) => h.id)))
-    }
-  }
+  const allSelected = filtered.length > 0 && filtered.every((h) => selected.has(h.id))
+  const toggleSelectAll = () => setSelected(new Set(allSelected ? [] : filtered.map((h) => h.id)))
 
   // Stable per-row callbacks so memoized LogRow/LogCard only re-render the one
   // entry whose data actually changed (e.g. after an edit), not the whole list.
@@ -452,7 +406,7 @@ export function Log() {
 
   const handleBulkDelete = async () => {
     await bulkRemoveHistory(Array.from(selected))
-    toast.success(`Deleted ${selected.size} entries`)
+    toast.success(`Removed ${selected.size} ${plural(selected.size)}`)
     setSelected(new Set())
     setSelectMode(false)
     setConfirmBulk(false)
@@ -464,28 +418,7 @@ export function Log() {
     setConfirmBulk(false)
   }
 
-  // Strip any of our deep-link query params (banner clears + clearFilters
-  // should drop them so the URL doesn't keep re-applying on remount).
-  const stripUrlFilterParams = () => {
-    const next = new URLSearchParams(searchParams)
-    for (const k of ['rating', 'decade', 'year', 'genre', 'dateFrom', 'dateTo', 'mediaFilter', 'sortOrder']) {
-      next.delete(k)
-    }
-    setSearchParams(next, { replace: true })
-  }
-
-  const clearFilters = () => {
-    setQuery(''); setMediaFilter('all'); setSortOrder('newest')
-    setRewatchFilter('all'); setRatingFilter('all'); setYearFilter('all'); setGenreFilter('all')
-    setTagFilter('all'); setDateFrom(''); setDateTo('')
-    setDecadeFilter(null)
-    stripUrlFilterParams()
-    localStorage.removeItem('cinemate-log-filters')
-  }
-
-  const hasFilters = query || mediaFilter !== 'all' || sortOrder !== 'newest'
-    || rewatchFilter !== 'all' || ratingFilter !== 'all' || yearFilter !== 'all' || genreFilter !== 'all'
-    || tagFilter !== 'all' || dateFrom || dateTo || decadeFilter != null
+  const hasFilters = (Object.keys(NO_FILTERS) as Array<keyof LogFilters>).some((k) => filters[k] !== NO_FILTERS[k])
 
   if (watchHistory.length === 0) {
     return (
@@ -510,7 +443,7 @@ export function Log() {
             <p className="text-xs text-muted-foreground mt-0.5">
               {filtered.length !== watchHistory.length
                 ? `${filtered.length} of ${watchHistory.length} entries`
-                : `${watchHistory.length} entries`}
+                : `${watchHistory.length} ${plural(watchHistory.length)}`}
             </p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
@@ -527,10 +460,10 @@ export function Log() {
                   <CheckSquare className="h-3.5 w-3.5" /> Multi Select
                 </Button>
                 <div className="flex items-center gap-1">
-                  <Button size="icon-sm" variant={view === 'grid' ? 'default' : 'ghost'} onClick={() => setView('grid')} aria-label="Grid view">
+                  <Button size="icon-sm" variant={view === 'grid' ? 'default' : 'ghost'} onClick={() => setView('grid')} aria-label="Grid view" aria-pressed={view === 'grid'}>
                     <Grid className="h-3.5 w-3.5" />
                   </Button>
-                  <Button size="icon-sm" variant={view === 'list' ? 'default' : 'ghost'} onClick={() => setView('list')} aria-label="List view">
+                  <Button size="icon-sm" variant={view === 'list' ? 'default' : 'ghost'} onClick={() => setView('list')} aria-label="List view" aria-pressed={view === 'list'}>
                     <ListIcon className="h-3.5 w-3.5" />
                   </Button>
                 </div>
@@ -539,63 +472,25 @@ export function Log() {
           </div>
         </div>
 
-        {/* Episode filter banner */}
         {episodeKeyParam && (
-          <div className="flex items-center gap-2 mb-4 px-3 py-2 rounded-lg bg-primary/10 border border-primary/20">
-            <span className="text-xs text-primary flex-1 truncate">
-              Showing plays for: {filtered[0]?.episodeTitle ?? episodeKeyParam}
-            </span>
-            <Button size="sm" variant="ghost" className="h-6 text-xs px-2 flex-shrink-0" onClick={() => navigate('/log')}>
-              <X className="h-3 w-3 mr-1" /> Clear
-            </Button>
-          </div>
+          <FilterBanner onClear={() => navigate('/log')}>
+            Showing plays for: {filtered[0]?.episodeTitle ?? episodeLabel(episodeKeyParam)}
+          </FilterBanner>
         )}
-
-        {/* Date filter banner */}
         {dateParam && (
-          <div className="flex items-center gap-2 mb-4 px-3 py-2 rounded-lg bg-primary/10 border border-primary/20">
-            <span className="text-xs text-primary flex-1 truncate">
-              Showing entries for: {new Date(dateParam + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-            </span>
-            <Button size="sm" variant="ghost" className="h-6 text-xs px-2 flex-shrink-0" onClick={() => navigate('/log')}>
-              <X className="h-3 w-3 mr-1" /> Clear
-            </Button>
-          </div>
+          <FilterBanner onClear={() => navigate('/log')}>
+            Showing entries for: {fmtDate(dateParam, 'EEEE, MMMM d, yyyy')}
+          </FilterBanner>
         )}
-
-        {/* Month-day filter banner */}
         {monthDayParam && (
-          <div className="flex items-center gap-2 mb-4 px-3 py-2 rounded-lg bg-primary/10 border border-primary/20">
-            <span className="text-xs text-primary flex-1 truncate">
-              Showing entries for {new Date(`2024-${monthDayParam}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })} across all years
-            </span>
-            <Button size="sm" variant="ghost" className="h-6 text-xs px-2 flex-shrink-0" onClick={() => navigate('/log')}>
-              <X className="h-3 w-3 mr-1" /> Clear
-            </Button>
-          </div>
+          <FilterBanner onClear={() => navigate('/log')}>
+            Showing entries for {fmtDate(`2024-${monthDayParam}`, 'MMMM d')} across all years
+          </FilterBanner>
         )}
-
-        {/* Decade banner (from Stats decade chart click) */}
-        {decadeFilter != null && (
-          <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-info/10 border border-info/20">
-            <CalendarDays className="h-3.5 w-3.5 text-info flex-shrink-0" />
-            <span className="text-xs text-info flex-1 truncate">
-              Showing entries released in the {decadeFilter}s
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6 text-xs px-2 flex-shrink-0 text-info hover:text-info"
-              onClick={() => {
-                setDecadeFilter(null)
-                const next = new URLSearchParams(searchParams)
-                next.delete('decade')
-                setSearchParams(next, { replace: true })
-              }}
-            >
-              <X className="h-3 w-3 mr-1" /> Clear
-            </Button>
-          </div>
+        {decade != null && (
+          <FilterBanner onClear={() => setFilter({ decade: null })}>
+            Showing entries released in the {decade}s
+          </FilterBanner>
         )}
 
         {/* Filters */}
@@ -607,12 +502,13 @@ export function Log() {
                 <Input
                   placeholder="Search title, episode, note..."
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => setFilter({ query: e.target.value })}
                   className="pl-8 h-8 text-xs"
+                  aria-label="Search the watch log"
                 />
               </div>
-              <Select value={mediaFilter} onValueChange={(v) => setMediaFilter(v as MediaFilter)}>
-                <SelectTrigger className="w-32 h-8 text-xs">
+              <Select value={mediaFilter} onValueChange={(v) => setFilter({ mediaFilter: v as LogFilters['mediaFilter'] })}>
+                <SelectTrigger className="w-32 h-8 text-xs" aria-label="Type">
                   <Filter className="h-3 w-3 mr-1 opacity-60" />
                   <SelectValue />
                 </SelectTrigger>
@@ -620,11 +516,12 @@ export function Log() {
                   <SelectItem value="all">All types</SelectItem>
                   <SelectItem value="movie">Movies</SelectItem>
                   <SelectItem value="episode">Episodes</SelectItem>
+                  <SelectItem value="tv">TV Shows</SelectItem>
                   <SelectItem value="anime">Anime</SelectItem>
                 </SelectContent>
               </Select>
-              <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as SortOrder)}>
-                <SelectTrigger className="w-40 h-8 text-xs">
+              <Select value={sortOrder} onValueChange={(v) => setFilter({ sortOrder: v as SortOrder })}>
+                <SelectTrigger className="w-40 h-8 text-xs" aria-label="Sort by">
                   <ArrowUpDown className="h-3 w-3 mr-1 opacity-60" />
                   <SelectValue />
                 </SelectTrigger>
@@ -637,8 +534,8 @@ export function Log() {
               </Select>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Select value={rewatchFilter} onValueChange={(v) => setRewatchFilter(v as RewatchFilter)}>
-                <SelectTrigger className="w-32 h-8 text-xs">
+              <Select value={rewatchFilter} onValueChange={(v) => setFilter({ rewatchFilter: v as LogFilters['rewatchFilter'] })}>
+                <SelectTrigger className="w-32 h-8 text-xs" aria-label="First watches or rewatches">
                   <Repeat2 className="h-3 w-3 mr-1 opacity-60" />
                   <SelectValue />
                 </SelectTrigger>
@@ -648,18 +545,8 @@ export function Log() {
                   <SelectItem value="rewatch">Rewatches</SelectItem>
                 </SelectContent>
               </Select>
-              <Select
-                value={ratingFilter}
-                onValueChange={(v) => {
-                  setRatingFilter(v as RatingFilter)
-                  if (ratingParam) {
-                    const next = new URLSearchParams(searchParams)
-                    next.delete('rating')
-                    setSearchParams(next, { replace: true })
-                  }
-                }}
-              >
-                <SelectTrigger className="w-32 h-8 text-xs">
+              <Select value={ratingFilter} onValueChange={(v) => setFilter({ ratingFilter: v as LogFilters['ratingFilter'] })}>
+                <SelectTrigger className="w-32 h-8 text-xs" aria-label="Rating">
                   <Star className="h-3 w-3 mr-1 opacity-60" />
                   <SelectValue />
                 </SelectTrigger>
@@ -675,8 +562,8 @@ export function Log() {
                 </SelectContent>
               </Select>
               {availableYears.length > 1 && (
-                <Select value={yearFilter} onValueChange={setYearFilter}>
-                  <SelectTrigger className="w-28 h-8 text-xs">
+                <Select value={yearFilter} onValueChange={(v) => setFilter({ yearFilter: v })}>
+                  <SelectTrigger className="w-28 h-8 text-xs" aria-label="Year watched">
                     <CalendarIcon className="h-3 w-3 mr-1 opacity-60" />
                     <SelectValue />
                   </SelectTrigger>
@@ -689,8 +576,8 @@ export function Log() {
                 </Select>
               )}
               {availableGenres.length > 0 && (
-                <Select value={genreFilter} onValueChange={setGenreFilter}>
-                  <SelectTrigger className="w-32 h-8 text-xs">
+                <Select value={genreFilter} onValueChange={(v) => setFilter({ genreFilter: v })}>
+                  <SelectTrigger className="w-32 h-8 text-xs" aria-label="Genre">
                     <Clapperboard className="h-3 w-3 mr-1 opacity-60" />
                     <SelectValue />
                   </SelectTrigger>
@@ -702,8 +589,8 @@ export function Log() {
                   </SelectContent>
                 </Select>
               )}
-              <Select value={tagFilter} onValueChange={setTagFilter}>
-                <SelectTrigger className="w-32 h-8 text-xs">
+              <Select value={tagFilter} onValueChange={(v) => setFilter({ tagFilter: v })}>
+                <SelectTrigger className="w-32 h-8 text-xs" aria-label="Tag">
                   <Tag className="h-3 w-3 mr-1 opacity-60" />
                   <SelectValue />
                 </SelectTrigger>
@@ -720,28 +607,30 @@ export function Log() {
                 <CalendarDays className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
                 <DatePicker
                   value={dateFrom}
-                  onChange={setDateFrom}
+                  onChange={(day) => setFilter({ dateFrom: day })}
                   maxDate={dateTo ? new Date(dateTo + 'T12:00:00') : new Date()}
                   placeholder="Start date"
                 />
                 <span className="text-muted-foreground/50 text-xs select-none">to</span>
                 <DatePicker
                   value={dateTo}
-                  onChange={setDateTo}
+                  onChange={(day) => setFilter({ dateTo: day })}
                   minDate={dateFrom ? new Date(dateFrom + 'T12:00:00') : undefined}
+                  maxDate={new Date()}
                   placeholder="End date"
                 />
                 {(dateFrom || dateTo) && (
                   <button
-                    onClick={() => { setDateFrom(''); setDateTo('') }}
-                    className="h-5 w-5 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                    onClick={() => setFilter({ dateFrom: '', dateTo: '' })}
+                    aria-label="Clear dates"
+                    className="h-5 w-5 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 )}
               </div>
               {hasFilters && (
-                <Button size="sm" variant="ghost" className="h-8 text-xs px-2 text-muted-foreground" onClick={clearFilters}>
+                <Button size="sm" variant="ghost" className="h-8 text-xs px-2 text-muted-foreground" onClick={() => setFilter(NO_FILTERS)}>
                   <X className="h-3 w-3 mr-1" /> Clear
                 </Button>
               )}
@@ -754,7 +643,7 @@ export function Log() {
           <BulkActionBar
             selectedEntries={selectedEntries}
             allCount={filtered.length}
-            allSelected={selected.size === filtered.length && filtered.length > 0}
+            allSelected={allSelected}
             onToggleAll={toggleSelectAll}
             onDeleteRequest={() => setConfirmBulk(true)}
             ratingSystem={settings.ratingSystem}
@@ -765,69 +654,42 @@ export function Log() {
         {filtered.length === 0 ? (
           <EmptyState icon={Search} title="No results" description="Try adjusting your search or filters." />
         ) : (
-          <div ref={setGridContainer} className="space-y-8">
-            {grouped.map(([group, entries]) => (
-              <section key={group}>
-                {group !== 'All entries' && (
-                  <h2 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 sticky top-0 bg-background py-1">
-                    <span>{group}</span>
-                    {showGroupStats
-                      ? <LogGroupStats entries={entries} library={library} />
-                      : <span className="text-muted-foreground/60">({entries.length})</span>}
-                  </h2>
-                )}
-                {view === 'grid' ? (
+          <div className="space-y-8">
+            {grouped.map(({ label, entries, shown }) => {
+              const Item = view === 'grid' ? LogCard : LogRow
+              return (
+                <section key={label}>
+                  {label && (
+                    <h2 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 sticky top-0 bg-background py-1">
+                      <span>{label}</span>
+                      {showGroupStats
+                        ? <LogGroupStats entries={entries} library={library} />
+                        : <span className="text-muted-foreground/60">({entries.length})</span>}
+                    </h2>
+                  )}
                   <div
-                    className="grid"
-                    style={{
-                      gridTemplateColumns: `repeat(${colCount}, ${CARD_WIDTH}px)`,
-                      gap: GAP,
-                      justifyContent: 'start',
-                    }}
+                    className={view === 'grid' ? 'grid gap-3' : 'space-y-2'}
+                    style={view === 'grid' ? { gridTemplateColumns: 'repeat(auto-fill, 140px)' } : undefined}
                   >
-                    {entries.map((h) => {
-                      const libEntry = library[h.mediaId]
-                      return (
-                        <LogCard
-                          key={h.id}
-                          entry={h}
-                          libEntry={libEntry}
-                          ratingSystem={settings.ratingSystem}
-                          timeFormat={settings.timeFormat}
-                          selectMode={selectMode}
-                          selected={selected.has(h.id)}
-                          onSelect={selectEntry}
-                          onNavigate={goToDetail}
-                          onEdit={editEntry}
-                          onDelete={requestDelete}
-                        />
-                      )
-                    })}
+                    {entries.slice(0, shown).map((h) => (
+                      <Item
+                        key={h.id}
+                        entry={h}
+                        libEntry={library[h.mediaId]}
+                        ratingSystem={settings.ratingSystem}
+                        timeFormat={settings.timeFormat}
+                        selectMode={selectMode}
+                        selected={selected.has(h.id)}
+                        onSelect={selectEntry}
+                        onNavigate={goToDetail}
+                        onEdit={editEntry}
+                        onDelete={requestDelete}
+                      />
+                    ))}
                   </div>
-                ) : (
-                  <div className="space-y-2">
-                    {entries.map((h) => {
-                      const libEntry = library[h.mediaId]
-                      return (
-                        <LogRow
-                          key={h.id}
-                          entry={h}
-                          libEntry={libEntry}
-                          ratingSystem={settings.ratingSystem}
-                          timeFormat={settings.timeFormat}
-                          selectMode={selectMode}
-                          selected={selected.has(h.id)}
-                          onSelect={selectEntry}
-                          onNavigate={goToDetail}
-                          onEdit={editEntry}
-                          onDelete={requestDelete}
-                        />
-                      )
-                    })}
-                  </div>
-                )}
-              </section>
-            ))}
+                </section>
+              )
+            })}
             {visibleCount < filtered.length && (
               <div className="flex flex-col items-center gap-1.5 pt-2 pb-4">
                 <Button
@@ -860,28 +722,40 @@ export function Log() {
       )}
     </ScrollArea>
 
-    <Dialog open={confirmDelete !== null} onOpenChange={(open) => { if (!open) setConfirmDelete(null) }}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader><DialogTitle>Remove this entry?</DialogTitle></DialogHeader>
-        <p className="text-sm text-muted-foreground">This play will be permanently removed from your watch history. This cannot be undone.</p>
-        <DialogFooter className="gap-2">
-          <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
-          <Button variant="destructive" onClick={() => confirmDelete && handleDelete(confirmDelete)}>Remove</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      open={confirmDelete !== null}
+      title="Remove this entry?"
+      action="Remove"
+      destructive
+      onConfirm={() => { if (confirmDelete) void handleDelete(confirmDelete) }}
+      onClose={() => setConfirmDelete(null)}
+    >
+      This play will be permanently removed from your watch history. This cannot be undone.
+    </ConfirmDialog>
 
-    <Dialog open={confirmBulk} onOpenChange={(open) => { if (!open) setConfirmBulk(false) }}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader><DialogTitle>Remove {selected.size} {selected.size === 1 ? 'entry' : 'entries'}?</DialogTitle></DialogHeader>
-        <p className="text-sm text-muted-foreground">These plays will be permanently removed from your watch history. This cannot be undone.</p>
-        <DialogFooter className="gap-2">
-          <Button variant="ghost" onClick={() => setConfirmBulk(false)}>Cancel</Button>
-          <Button variant="destructive" onClick={handleBulkDelete}>Remove {selected.size === 1 ? 'entry' : 'entries'}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      open={confirmBulk}
+      title={`Remove ${selected.size} ${plural(selected.size)}?`}
+      action={`Remove ${plural(selected.size)}`}
+      destructive
+      onConfirm={handleBulkDelete}
+      onClose={() => setConfirmBulk(false)}
+    >
+      These plays will be permanently removed from your watch history. This cannot be undone.
+    </ConfirmDialog>
     </>
+  )
+}
+
+/** Says what a link narrowed the log down to, with a way out. */
+function FilterBanner({ onClear, children }: { onClear: () => void; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 mb-4 px-3 py-2 rounded-lg bg-primary/10 border border-primary/20">
+      <span className="text-xs text-primary flex-1 truncate">{children}</span>
+      <Button size="sm" variant="ghost" className="h-6 text-xs px-2 flex-shrink-0" onClick={onClear}>
+        <X className="h-3 w-3 mr-1" /> Clear
+      </Button>
+    </div>
   )
 }
 
@@ -908,7 +782,7 @@ function BulkActionBar({
   const bulkSetHistoryRewatch = useStore(s => s.bulkSetHistoryRewatch)
   const bulkUpdateHistoryTags = useStore(s => s.bulkUpdateHistoryTags)
   const addItemsToList = useStore(s => s.addItemsToList)
-  const setList = useStore(s => s.setList)
+  const createListWith = useStore(s => s.createListWith)
 
   const count = selectedEntries.length
   const disabled = count === 0
@@ -919,7 +793,6 @@ function BulkActionBar({
     () => Array.from(new Set(selectedEntries.map(e => e.episodeKey ? `${e.mediaId}::${e.episodeKey}` : e.mediaId))),
     [selectedEntries]
   )
-  const plural = (n: number) => (n === 1 ? 'entry' : 'entries')
 
   const [rateOpen, setRateOpen] = useState(false)
   const [rateValue, setRateValue] = useState<number | null>(null)
@@ -950,18 +823,17 @@ function BulkActionBar({
   const applyRating = async (value: number | null) => {
     if (disabled) return
     const applied = await bulkSetHistoryRating(ids, value)
-    const n = applied === count ? count : applied
-    const suffix = applied < count ? ` (${count - applied} not in your library yet)` : ''
     if (applied === 0) {
       toast.error(`Couldn't rate ${count} ${plural(count)} - not in your library yet`)
     } else {
-      toast.success((value == null ? `Cleared rating on ${n} ${plural(n)}` : `Rated ${n} ${plural(n)} ${value}★`) + suffix)
+      const done = value == null ? `Cleared rating on ${applied} ${plural(applied)}` : `Rated ${applied} ${plural(applied)} ${fmtRating(value, ratingSystem)}`
+      toast.success(applied < count ? `${done} (${count - applied} not in your library yet)` : done)
     }
     setRateOpen(false)
   }
 
   const addTag = async (raw: string) => {
-    const tag = raw.trim().toLowerCase().replace(/[,;]/g, '')
+    const tag = normalizeTag(raw)
     if (!tag || disabled) return
     await bulkUpdateHistoryTags(ids, [tag], [])
     toast.success(`Added "${tag}" to ${count} ${plural(count)}`)
@@ -987,12 +859,10 @@ function BulkActionBar({
   }
 
   const createAndAdd = async (name: string) => {
-    const trimmed = name.trim()
-    if (!trimmed || disabled) return
-    const newList: CustomList = { id: `list:${uid()}`, name: trimmed, description: '', createdAt: Date.now(), itemIds: [] }
-    await setList(newList)
-    const n = await addItemsToList(listItemIds, newList.id)
-    toast.success(`Created "${trimmed}" with ${n} ${n === 1 ? 'item' : 'items'}`)
+    if (!name.trim() || disabled) return
+    const list = await createListWith(name, listItemIds[0])
+    await addItemsToList(listItemIds, list.id)
+    toast.success(`Created "${list.name}" with ${listItemIds.length} ${listItemIds.length === 1 ? 'item' : 'items'}`)
     setNewListName('')
     setListsOpen(false)
   }
@@ -1045,12 +915,13 @@ function BulkActionBar({
         </PopoverTrigger>
         <PopoverContent className="w-64 p-3" align="end">
           <p className="text-xs font-medium mb-2">Add tag to {count} {plural(count)}</p>
-          <input
+          <Input
             value={tagInput}
             onChange={(e) => setTagInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(tagInput) } }}
             placeholder="Type a tag, press Enter"
-            className="w-full h-8 px-2 text-xs rounded-md border border-border bg-secondary/40 outline-none focus:border-primary/50"
+            aria-label="Tag to add"
+            className="h-8 text-xs"
           />
           {tagSuggestions.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-2">
@@ -1058,7 +929,7 @@ function BulkActionBar({
                 <button
                   key={t}
                   onClick={() => addTag(t)}
-                  className="flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-secondary text-muted-foreground hover:bg-primary/10 hover:text-primary text-xs transition-colors"
+                  className="flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-secondary text-muted-foreground hover:bg-primary/10 hover:text-primary text-xs transition-colors cursor-pointer"
                 >
                   <Plus className="h-2.5 w-2.5" /> {t}
                 </button>
@@ -1073,7 +944,8 @@ function BulkActionBar({
                   <button
                     key={t}
                     onClick={() => removeTag(t)}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary text-xs hover:bg-primary/25 transition-colors"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary text-xs hover:bg-primary/25 transition-colors cursor-pointer"
+                    aria-label={`Remove tag ${t}`}
                   >
                     {t} <X className="h-2.5 w-2.5" />
                   </button>
@@ -1105,7 +977,7 @@ function BulkActionBar({
                 <button
                   key={l.id}
                   onClick={() => addToList(l.id)}
-                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs hover:bg-secondary transition-colors text-left"
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs hover:bg-secondary transition-colors text-left cursor-pointer"
                 >
                   <span className="truncate">{l.name}</span>
                   {allIn && <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />}
@@ -1114,12 +986,13 @@ function BulkActionBar({
             })}
           </div>
           <div className="border-t border-border mt-1.5 pt-1.5 flex items-center gap-1">
-            <input
+            <Input
               value={newListName}
               onChange={(e) => setNewListName(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && newListName.trim()) createAndAdd(newListName) }}
               placeholder="New list..."
-              className="flex-1 min-w-0 h-7 px-2 text-xs rounded-md border border-border bg-secondary/40 outline-none focus:border-primary/50"
+              aria-label="New list name"
+              className="flex-1 min-w-0 h-7 text-xs"
             />
             <Button size="sm" className="h-7 text-xs" disabled={!newListName.trim()} onClick={() => createAndAdd(newListName)}>
               Add
@@ -1138,13 +1011,13 @@ function BulkActionBar({
         <PopoverContent className="w-48 p-1" align="end">
           <button
             onClick={() => setRewatch(true)}
-            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs hover:bg-secondary transition-colors text-left"
+            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs hover:bg-secondary transition-colors text-left cursor-pointer"
           >
             <Repeat2 className="h-3.5 w-3.5 text-info" /> Mark as rewatch
           </button>
           <button
             onClick={() => setRewatch(false)}
-            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs hover:bg-secondary transition-colors text-left"
+            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs hover:bg-secondary transition-colors text-left cursor-pointer"
           >
             <Square className="h-3.5 w-3.5 text-muted-foreground" /> Mark as first watch
           </button>
@@ -1158,11 +1031,11 @@ function BulkActionBar({
   )
 }
 
-interface LogRowProps {
-  entry: ReturnType<typeof useStore.getState>['watchHistory'][0]
-  libEntry: ReturnType<typeof useStore.getState>['library'][string] | undefined
-  ratingSystem: string
-  timeFormat: '12h' | '24h'
+interface LogItemProps {
+  entry: WatchHistoryEntry
+  libEntry: LibraryEntry | undefined
+  ratingSystem: RatingSystem
+  timeFormat: TimeFormat
   selectMode: boolean
   selected: boolean
   onSelect: (id: string) => void
@@ -1171,64 +1044,7 @@ interface LogRowProps {
   onDelete: (id: string) => void
 }
 
-function DatePicker({ value, onChange, placeholder, minDate, maxDate }: {
-  value: string
-  onChange: (v: string) => void
-  placeholder: string
-  minDate?: Date
-  maxDate?: Date
-}) {
-  const [open, setOpen] = useState(false)
-  const selected = value ? new Date(value + 'T12:00:00') : undefined
-
-  const handleSelect = (day: Date | undefined) => {
-    if (!day) return
-    onChange(format(day, 'yyyy-MM-dd'))
-    setOpen(false)
-  }
-
-  const disabledMatcher = [
-    { after: maxDate ?? new Date() },
-    ...(minDate ? [{ before: minDate }] : []),
-  ]
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button className={cn(
-          'flex items-center h-8 px-2.5 rounded-md border text-xs gap-1.5 transition-colors cursor-pointer',
-          value
-            ? 'border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15'
-            : 'border-border/60 bg-secondary/40 text-muted-foreground hover:border-border hover:bg-secondary/60'
-        )}>
-          <CalendarDays className="h-3 w-3 flex-shrink-0 opacity-60" />
-          {selected ? format(selected, 'MMM d, yyyy') : placeholder}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
-        <Calendar
-          mode="single"
-          selected={selected}
-          onSelect={handleSelect}
-          disabled={disabledMatcher}
-          initialFocus
-        />
-        {value && (
-          <div className="border-t border-border px-3 py-2 flex justify-end">
-            <button
-              className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-              onClick={() => { onChange(''); setOpen(false) }}
-            >
-              Clear date
-            </button>
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, onSelect, onNavigate, onEdit, onDelete }: LogRowProps) {
+const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, onSelect, onNavigate, onEdit, onDelete }: LogItemProps) {
   const imgSrc = libEntry ? posterUrl(libEntry.posterPath, 'w92') : null
   const title = libEntry?.title ?? entry.mediaId
   const displayRating = effectiveRating(libEntry, entry.episodeKey)
@@ -1241,7 +1057,6 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
         selected && 'border-primary/40 bg-primary/5'
       )}
       onClick={selectMode ? () => onSelect(entry.id) : undefined}
-      role={selectMode ? 'button' : undefined}
       style={{ contentVisibility: 'auto', containIntrinsicSize: '0 88px', ...(selectMode ? { cursor: 'pointer' } : {}) } as React.CSSProperties}
     >
       {selectMode && (
@@ -1255,7 +1070,7 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
         onClick={selectMode ? undefined : () => onNavigate(libEntry)}
       >
         {imgSrc ? (
-          <img src={imgSrc} alt={title} className="w-full h-full object-cover" loading="lazy" />
+          <img src={imgSrc} alt="" className="w-full h-full object-cover" loading="lazy" />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">?</div>
         )}
@@ -1263,10 +1078,11 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          {/* While selecting, a click on it reaches the row, which selects the entry. */}
           <button
             onClick={selectMode ? undefined : () => onNavigate(libEntry)}
-            className={cn('text-sm font-medium text-foreground truncate', !selectMode && 'hover:text-primary transition-colors cursor-pointer')}
-            tabIndex={selectMode ? -1 : 0}
+            aria-pressed={selectMode ? selected : undefined}
+            className={cn('text-sm font-medium text-foreground truncate cursor-pointer', !selectMode && 'hover:text-primary transition-colors')}
           >
             {title}
           </button>
@@ -1278,7 +1094,7 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
           {displayRating != null && (
             <span className="flex items-center gap-0.5 text-xs text-warning flex-shrink-0">
               <Star className="h-3 w-3 fill-warning" />
-              {fmtRating(displayRating, ratingSystem as '10star' | '5star')}
+              {fmtRating(displayRating, ratingSystem)}
             </span>
           )}
         </div>
@@ -1296,16 +1112,16 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
           </div>
         )}
         <p className="text-xs text-muted-foreground mt-1">
-          {fmtDate(entry.watchedAtDT, 'EEEE, MMM d')} at {fmtDate(entry.watchedAtDT, timeFormat === '24h' ? 'HH:mm' : 'h:mm a')}, {fmtRelative(entry.watchedAt)}
+          {fmtDate(entry.watchedAtDT, 'EEEE, MMM d, yyyy')} at {fmtDate(entry.watchedAtDT, timePattern(timeFormat))}, {fmtRelative(entry.watchedAt)}
         </p>
       </div>
 
       {!selectMode && (
         <div className="flex items-center gap-1 flex-shrink-0">
-          <Button size="icon-sm" variant="ghost" onClick={() => onEdit(entry)} aria-label="Edit entry" className="text-muted-foreground hover:text-foreground">
+          <Button size="icon-sm" variant="ghost" onClick={() => onEdit(entry)} aria-label={`Edit play of ${entry.episodeTitle ?? title}`} className="text-muted-foreground hover:text-foreground">
             <Edit2 className="h-3.5 w-3.5" />
           </Button>
-          <Button size="icon-sm" variant="ghost" onClick={() => onDelete(entry.id)} aria-label="Delete entry" className="text-muted-foreground hover:text-destructive">
+          <Button size="icon-sm" variant="ghost" onClick={() => onDelete(entry.id)} aria-label={`Remove play of ${entry.episodeTitle ?? title}`} className="text-muted-foreground hover:text-destructive">
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -1314,31 +1130,15 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
   )
 })
 
-interface LogCardProps {
-  entry: WatchHistoryEntry
-  libEntry: LibraryEntry | undefined
-  ratingSystem: string
-  timeFormat: '12h' | '24h'
-  selectMode: boolean
-  selected: boolean
-  onSelect: (id: string) => void
-  onNavigate: (libEntry: LibraryEntry | undefined) => void
-  onEdit: (entry: WatchHistoryEntry) => void
-  onDelete: (id: string) => void
-}
-
-
-const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, onSelect, onNavigate, onEdit, onDelete }: LogCardProps) {
+const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, onSelect, onNavigate, onEdit, onDelete }: LogItemProps) {
   const imgSrc = libEntry ? posterUrl(libEntry.posterPath, 'w300') : null
   const title = libEntry?.title ?? entry.mediaId
   const displayRating = effectiveRating(libEntry, entry.episodeKey)
   const hasNote = !!entry.note?.trim()
   const tags = entry.tags ?? []
-  const isEpisode = !!entry.episodeKey
-  const epLabel = entry.episodeKey ? `S${entry.episodeKey.split(':')[0]}E${entry.episodeKey.split(':')[1]}` : null
   // The top-left badge already shows SxEy; strip that prefix from the subtitle so it doesn't repeat
   const epName = entry.episodeTitle?.replace(/^S\d+E\d+:?\s*/, '') ?? ''
-  const watchedLine = `${fmtDate(entry.watchedAtDT, 'MMM d, yyyy')} at ${fmtDate(entry.watchedAtDT, timeFormat === '24h' ? 'HH:mm' : 'h:mm a')}`
+  const watchedLine = `${fmtDate(entry.watchedAtDT, 'MMM d, yyyy')} at ${fmtDate(entry.watchedAtDT, timePattern(timeFormat))}`
 
   const handleClick = () => {
     if (selectMode) { onSelect(entry.id); return }
@@ -1352,14 +1152,12 @@ const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, tim
         selected && 'ring-2 ring-primary'
       )}
       onClick={handleClick}
-      role={selectMode ? 'button' : 'article'}
-      aria-label={title}
     >
       <div className="relative w-full aspect-[2/3] rounded-lg overflow-hidden bg-secondary ring-1 ring-border/40 group-hover:ring-primary/50 transition-all duration-200">
         {imgSrc ? (
           <img
             src={imgSrc}
-            alt={title}
+            alt=""
             className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             loading="lazy"
           />
@@ -1376,10 +1174,10 @@ const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, tim
               ? <CheckSquare className="h-4 w-4 text-primary" />
               : <Square className="h-4 w-4 text-white" />}
           </div>
-        ) : isEpisode ? (
+        ) : entry.episodeKey ? (
           <div className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-black/65 px-1.5 py-0.5">
             <Tv className="h-2.5 w-2.5 text-white/80" />
-            <span className="text-[10px] font-mono text-white font-medium">{epLabel}</span>
+            <span className="text-[10px] font-mono text-white font-medium">{episodeLabel(entry.episodeKey)}</span>
           </div>
         ) : null}
 
@@ -1390,8 +1188,8 @@ const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, tim
               size="icon-sm"
               variant="ghost"
               className="h-6 w-6 bg-black/50 hover:bg-black/70 text-white rounded-md"
-              onClick={(e) => { e.stopPropagation(); onEdit(entry) }}
-              aria-label="Edit entry"
+              onClick={() => onEdit(entry)}
+              aria-label={`Edit play of ${entry.episodeTitle ?? title}`}
             >
               <Edit2 className="h-3 w-3" />
             </Button>
@@ -1399,8 +1197,8 @@ const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, tim
               size="icon-sm"
               variant="ghost"
               className="h-6 w-6 bg-black/50 hover:bg-destructive/80 text-white rounded-md"
-              onClick={(e) => { e.stopPropagation(); onDelete(entry.id) }}
-              aria-label="Delete entry"
+              onClick={() => onDelete(entry.id)}
+              aria-label={`Remove play of ${entry.episodeTitle ?? title}`}
             >
               <Trash2 className="h-3 w-3" />
             </Button>
@@ -1457,10 +1255,16 @@ const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, tim
           {displayRating != null && (
             <span className="flex items-center gap-0.5 text-[10px] text-warning font-medium">
               <Star className="h-2.5 w-2.5 fill-warning" />
-              {fmtRating(displayRating, ratingSystem as '10star' | '5star')}
+              {fmtRating(displayRating, ratingSystem)}
             </span>
           )}
-          <p className="text-[11px] font-semibold text-white line-clamp-2 leading-tight">{title}</p>
+          {/* A click on it reaches the card, which opens the title or selects the entry. */}
+          <button
+            aria-pressed={selectMode ? selected : undefined}
+            className="block text-[11px] font-semibold text-white text-left leading-tight cursor-pointer"
+          >
+            <span className="line-clamp-2">{title}</span>
+          </button>
           {epName && (
             <p className="text-[10px] text-white/70 truncate leading-tight">{epName}</p>
           )}

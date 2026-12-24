@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react'
 import ReactDOM from 'react-dom'
 import { useNavigate } from 'react-router-dom'
+import { differenceInCalendarDays } from 'date-fns'
 import { useStore } from '../lib/store'
-import { fmtRating, posterUrl, cn, ratingDateProxy, parseDateMs } from '../lib/utils'
-import { isSeen, playMinutes, watchedEpisodeCount } from '../lib/mediaStats'
+import {
+  cn, dayKey, episodeLabel, fmtRating, fmtRuntime, GENRE_NAMES, parseDateMs, posterUrl, ratingDateProxy, readChoice
+} from '../lib/utils'
+import { isSeen, playMinutes } from '../lib/mediaStats'
+import { episodesSeen, playsOf } from '../lib/plays'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, CartesianGrid, ReferenceLine,
@@ -45,14 +49,7 @@ const TOOLTIP_LABEL_STYLE: React.CSSProperties = { color: COLORS.fg, fontWeight:
 const TOOLTIP_ITEM_STYLE: React.CSSProperties = { color: COLORS.fg }
 const cursorFill = (hsl: string) => ({ fill: `hsl(${hsl} / 0.12)` })
 
-const GENRE_NAMES: Record<number, string> = {
-  28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime',
-  99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History',
-  27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi',
-  10770: 'TV Movie', 53: 'Thriller', 10752: 'War', 37: 'Western',
-  10759: 'Action & Adventure', 10762: 'Kids', 10763: 'News', 10764: 'Reality',
-  10765: 'Sci-Fi & Fantasy', 10766: 'Soap', 10767: 'Talk', 10768: 'War & Politics'
-}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 type Period = number | 'all'
 
@@ -60,14 +57,6 @@ type Period = number | 'all'
 // calendar year). The single period predicate shared by every rating aggregation.
 function inPeriod(when: string | number | null | undefined, period: Period): boolean {
   return period === 'all' ? true : when != null && new Date(when).getFullYear() === period
-}
-
-function fmtHours(minutes: number): string {
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  if (h === 0) return `${m}m`
-  if (m === 0) return `${h}h`
-  return `${h}h ${m}m`
 }
 
 function round1(n: number): number {
@@ -92,16 +81,39 @@ function parseCellDate(dateStr: string): Date {
     : new Date(`${dateStr}T12:00:00`)
 }
 
+/** A choice that is remembered between visits. */
+function useSavedChoice<T extends string>(key: string, allowed: readonly T[], fallback: T) {
+  const [value, setValue] = useState(() => readChoice(key, allowed, fallback))
+  const choose = (v: T) => {
+    localStorage.setItem(key, v)
+    setValue(v)
+  }
+  return [value, choose] as const
+}
+
+// Also the order in which equal ratings are listed.
+const RATED_KINDS = ['movies', 'episodes', 'tv', 'seasons'] as const
+
+interface Rated {
+  kind: typeof RATED_KINDS[number]
+  entry: LibraryEntry
+  rating: number
+  episodeKey?: string
+}
+
 export function Stats() {
   const navigate = useNavigate()
   const library = useStore(s => s.library)
   const watchHistory = useStore(s => s.watchHistory)
   const settings = useStore(s => s.settings)
+  const yearOptions = useMemo<Period[]>(() => {
+    const years = new Set([new Date().getFullYear(), ...watchHistory.map(h => new Date(h.watchedAt).getFullYear())])
+    return [...[...years].sort((a, b) => b - a), 'all']
+  }, [watchHistory])
+
   const [period, setPeriod] = useState<Period>(() => {
     const saved = localStorage.getItem('stats-period')
-    if (saved === 'all') return 'all'
-    const n = Number(saved)
-    return n > 1900 && n < 2200 ? n : new Date().getFullYear()
+    return yearOptions.find(y => String(y) === saved) ?? new Date().getFullYear()
   })
 
   const handleSetPeriod = (p: Period) => {
@@ -109,33 +121,9 @@ export function Stats() {
     setPeriod(p)
   }
 
-  const [showSort, setShowSort] = useState<'episodes' | 'time'>(() => {
-    const saved = localStorage.getItem('stats-show-sort')
-    return saved === 'time' ? 'time' : 'episodes'
-  })
-  const handleSetShowSort = (s: 'episodes' | 'time') => {
-    localStorage.setItem('stats-show-sort', s)
-    setShowSort(s)
-  }
-
-  const [movieSort, setMovieSort] = useState<'plays' | 'time'>(() => {
-    const saved = localStorage.getItem('stats-movie-sort')
-    return saved === 'time' ? 'time' : 'plays'
-  })
-  const handleSetMovieSort = (s: 'plays' | 'time') => {
-    localStorage.setItem('stats-movie-sort', s)
-    setMovieSort(s)
-  }
-
-  type TopRatedKind = 'all' | 'movies' | 'tv' | 'episodes'
-  const [topRatedKind, setTopRatedKind] = useState<TopRatedKind>(() => {
-    const saved = localStorage.getItem('stats-top-rated-kind')
-    return saved === 'movies' || saved === 'tv' || saved === 'episodes' ? saved : 'all'
-  })
-  const handleSetTopRatedKind = (k: TopRatedKind) => {
-    localStorage.setItem('stats-top-rated-kind', k)
-    setTopRatedKind(k)
-  }
+  const [showSort, setShowSort] = useSavedChoice('stats-show-sort', ['episodes', 'time'], 'episodes')
+  const [movieSort, setMovieSort] = useSavedChoice('stats-movie-sort', ['plays', 'time'], 'plays')
+  const [topRatedKind, setTopRatedKind] = useSavedChoice('stats-top-rated-kind', ['all', 'movies', 'tv', 'episodes'], 'all')
 
   // Build a /log URL that scopes to the current period (year or all-time)
   // so a chart click drills down without losing the year context.
@@ -149,57 +137,26 @@ export function Stats() {
   }
 
   const entries = useMemo(() => Object.values(library), [library])
-  const watched = useMemo(() => entries.filter(isSeen), [entries])
-
-  const yearOptions = useMemo<(number | 'all')[]>(() => {
-    const years = new Set<number>()
-    for (const h of watchHistory) years.add(new Date(h.watchedAt).getFullYear())
-    const sorted = Array.from(years).sort((a, b) => b - a)
-    return sorted.length > 0 ? [...sorted, 'all'] : ['all']
-  }, [watchHistory])
 
   const periodHistory = useMemo(
     () => period === 'all'
       ? watchHistory
-      : watchHistory.filter(h => new Date(h.watchedAt).getFullYear() === (period as number)),
+      : watchHistory.filter(h => new Date(h.watchedAt).getFullYear() === period),
     [watchHistory, period]
   )
 
-  // Titles with a movie/show-level play in the period - a scoping signal for a
-  // title whose own watchedDate predates a rewatch in this period. Built once and
-  // shared by the rating aggregations (shows are additionally scoped by episode
-  // watchedAt where needed, so this only tracks non-episode plays).
-  const playInPeriod = useMemo(() => {
-    const s = new Set<string>()
-    for (const h of watchHistory) {
-      if (h.episodeKey) continue
-      if (inPeriod(h.watchedAt, period)) s.add(h.mediaId)
-    }
-    return s
-  }, [watchHistory, period])
-
-  const moviesWatched = useMemo(
+  // Titles seen: for a year those played in it, and for all time also the ones that
+  // were marked as watched without a play.
+  const titles = useMemo(
     () => period === 'all'
-      ? watched.filter(e => e.mediaType === 'movie').length
-      : new Set(periodHistory.filter(h => !h.episodeKey && library[h.mediaId]?.mediaType === 'movie').map(h => h.mediaId)).size,
-    [watched, periodHistory, period, library]
+      ? entries.filter(isSeen)
+      : [...new Set(periodHistory.map(h => h.mediaId))].flatMap(id => library[id] ?? []),
+    [entries, periodHistory, period, library]
   )
+  const moviesWatched = titles.filter(e => e.mediaType === 'movie').length
+  const showsWatched = titles.length - moviesWatched
 
-  const showsWatched = useMemo(
-    () => period === 'all'
-      ? watched.filter(e => e.mediaType === 'tv' || e.mediaType === 'anime').length
-      : new Set(periodHistory.filter(h => h.episodeKey).map(h => h.mediaId)).size,
-    [watched, periodHistory, period]
-  )
-
-  const episodesWatched = useMemo(
-    () => period === 'all'
-      ? entries.reduce((acc, e) => acc + watchedEpisodeCount(e), 0)
-      : periodHistory.filter(h => !!h.episodeKey).length,
-    [entries, periodHistory, period]
-  )
-
-  const totalLogEntries = periodHistory.length
+  const episodesWatched = useMemo(() => episodesSeen(periodHistory), [periodHistory])
 
   const totalMinutes = useMemo(
     () => periodHistory.reduce((sum, h) => sum + playMinutes(library[h.mediaId], h.episodeKey), 0),
@@ -208,14 +165,7 @@ export function Stats() {
 
   const rewatchCount = useMemo(() => periodHistory.filter(h => h.isRewatch).length, [periodHistory])
 
-  const activeDays = useMemo(() => {
-    const days = new Set<string>()
-    for (const h of periodHistory) {
-      const d = new Date(h.watchedAt)
-      days.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
-    }
-    return days.size
-  }, [periodHistory])
+  const activeDays = useMemo(() => new Set(periodHistory.map(h => dayKey(h.watchedAt))).size, [periodHistory])
 
   const periodEpisodes = useMemo(() => periodHistory.filter(h => !!h.episodeKey).length, [periodHistory])
 
@@ -223,29 +173,13 @@ export function Stats() {
   const avgEpisodesPerDay = activeDays > 0 ? periodEpisodes / activeDays : 0
 
   const totalPeriodDays = useMemo(() => {
-    if (period === 'all') {
-      if (watchHistory.length === 0) return 0
-      let earliestMs = Infinity
-      for (const h of watchHistory) {
-        const t = new Date(h.watchedAt).getTime()
-        if (t < earliestMs) earliestMs = t
-      }
-      const earliest = new Date(earliestMs)
-      earliest.setHours(0, 0, 0, 0)
-      const today = new Date()
-      today.setHours(0, 0, 0, 0)
-      return Math.max(1, Math.floor((today.getTime() - earliest.getTime()) / 86400000) + 1)
-    }
     const today = new Date()
-    const y = period as number
-    if (y === today.getFullYear()) {
-      const start = new Date(y, 0, 1)
-      const todayMidnight = new Date(today)
-      todayMidnight.setHours(0, 0, 0, 0)
-      return Math.max(1, Math.floor((todayMidnight.getTime() - start.getTime()) / 86400000) + 1)
+    if (period !== 'all') {
+      const end = period === today.getFullYear() ? today : new Date(period, 11, 31)
+      return differenceInCalendarDays(end, new Date(period, 0, 1)) + 1
     }
-    const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
-    return isLeap ? 366 : 365
+    const first = watchHistory[watchHistory.length - 1]     // kept newest first
+    return first ? Math.max(1, differenceInCalendarDays(today, first.watchedAt) + 1) : 0
   }, [period, watchHistory])
 
   const avgMinutesPerAllDays = totalPeriodDays > 0 ? totalMinutes / totalPeriodDays : 0
@@ -261,94 +195,82 @@ export function Stats() {
 
   const maxStars = settings.ratingSystem === '5star' ? 5 : 10
 
-  // One rating per distinct thing the user rated - never per play:
-  //   - each movie            -> its overall rating (userRating)
-  //   - each TV / anime show  -> its overall rating (userRating)
-  //   - each season           -> its rating (seasonRatings[n])
-  //   - each episode          -> its individual rating (tvProgress[key].rating)
-  // All of these live on the library entry, so the distribution is derived from
-  // the library rather than from watch history (where a title rated across N
-  // plays would otherwise be counted N times, and plays carry no rating at all).
-  // Scoped to the period by when each thing was actually watched.
-  const periodRatings = useMemo(() => {
-    const ratings: number[] = []
-    for (const e of entries) {
-      const isShow = e.mediaType === 'tv' || e.mediaType === 'anime'
+  // What was played in the period: ids of titles, and of their episodes.
+  const playedIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const h of periodHistory) {
+      ids.add(h.mediaId)
+      if (h.episodeKey) ids.add(`${h.mediaId}::${h.episodeKey}`)
+    }
+    return ids
+  }, [periodHistory])
 
-      // Individual episode ratings, scoped by when each episode was watched.
-      let showWatchedInPeriod = false
-      if (isShow) {
-        for (const p of Object.values(e.tvProgress ?? {})) {
-          const watchedInYear = inPeriod(p.watchedAt, period)
-          if (watchedInYear) showWatchedInPeriod = true
-          if (p.rating != null && watchedInYear) ratings.push(p.rating)
+  // One rating per thing the user rated, never per play: movies, shows, seasons and
+  // episodes. They live on the library entry, plays carry none. A year has the ratings
+  // of what was watched in it, a season going with its show.
+  const rated = useMemo(() => {
+    const rows: Rated[] = []
+    for (const entry of entries) {
+      for (const [episodeKey, p] of Object.entries(entry.tvProgress ?? {})) {
+        if (p.rating != null && (period === 'all' || playedIds.has(`${entry.id}::${episodeKey}`))) {
+          rows.push({ kind: 'episodes', entry, rating: p.rating, episodeKey })
         }
       }
-
-      const watchedInPeriod = period === 'all'
-        || playInPeriod.has(e.id)
-        || inPeriod(e.watchedDate, period)
-        || showWatchedInPeriod
-
-      // One overall rating for the movie/show.
-      if ((e.mediaType === 'movie' || isShow) && e.userRating != null && watchedInPeriod) {
-        ratings.push(e.userRating)
+      if (!playedIds.has(entry.id) && !inPeriod(entry.watchedDate, period)) continue
+      if (entry.userRating != null) {
+        rows.push({ kind: entry.mediaType === 'movie' ? 'movies' : 'tv', entry, rating: entry.userRating })
       }
-
-      // Each rated season (shows only).
-      if (isShow && watchedInPeriod && e.seasonRatings) {
-        for (const v of Object.values(e.seasonRatings)) {
-          if (v != null) ratings.push(v)
-        }
+      for (const rating of Object.values(entry.seasonRatings ?? {})) {
+        if (rating != null) rows.push({ kind: 'seasons', entry, rating })
       }
     }
-    return ratings
-  }, [entries, period, playInPeriod])
+    return rows
+  }, [entries, period, playedIds])
 
   const ratingDist = useMemo(() => {
-    const dist: Record<number, number> = {}
-    for (let i = 1; i <= maxStars; i++) dist[i] = 0
-    for (const rating of periodRatings) {
+    const counts = new Array<number>(maxStars).fill(0)
+    for (const { rating } of rated) {
       const r = Math.round(rating)
-      if (r >= 1 && r <= maxStars) dist[r]++
+      if (r >= 1 && r <= maxStars) counts[r - 1]++
     }
-    return Object.entries(dist).map(([r, count]) => ({ rating: `${r}★`, count, r: Number(r) }))
-  }, [periodRatings, maxStars])
+    return counts.map((count, i) => ({ r: i + 1, count }))
+  }, [rated, maxStars])
 
-  const avgRating = periodRatings.length > 0
-    ? periodRatings.reduce((a, r) => a + r, 0) / periodRatings.length
+  const avgRating = rated.length > 0
+    ? round1(rated.reduce((sum, { rating }) => sum + rating, 0) / rated.length)
     : null
 
-  const avgRatingBar = avgRating != null
-    ? ratingDist.find(d => d.r === Math.round(avgRating))?.rating
-    : null
+  const topRated = useMemo(
+    () => rated
+      .filter(r => topRatedKind === 'all' ? r.kind !== 'seasons' : r.kind === topRatedKind)
+      .sort((a, b) => b.rating - a.rating || RATED_KINDS.indexOf(a.kind) - RATED_KINDS.indexOf(b.kind))
+      .slice(0, 8),
+    [rated, topRatedKind]
+  )
 
   const timelineData = useMemo(() => {
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
     if (period !== 'all') {
-      const counts = new Array(12).fill(0)
+      const counts = new Array<number>(12).fill(0)
       for (const h of periodHistory) counts[new Date(h.watchedAt).getMonth()]++
-      return counts.map((count, i) => ({ label: monthNames[i], count }))
+      return counts.map((count, i) => ({ label: MONTHS[i], count }))
     }
     const years: Record<number, number> = {}
-    for (const h of watchHistory) {
+    for (const h of periodHistory) {
       const y = new Date(h.watchedAt).getFullYear()
       years[y] = (years[y] ?? 0) + 1
     }
     return Object.entries(years)
       .sort(([a], [b]) => Number(a) - Number(b))
       .map(([year, count]) => ({ label: year, count }))
-  }, [watchHistory, periodHistory, period])
+  }, [periodHistory, period])
 
   const ratingOverTime = useMemo(() => {
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
     // A rating is one event at one moment, so it lands in exactly one bucket: the
     // time it was given (userRatingAt / EpisodeProgress.ratedAt / seasonRatedAt,
     // stamped on write). Sourced from the library, not watch history - a rewatch
     // never re-counts a rating. Movies, Shows (a show's overall rating), Seasons and
     // Episodes are tracked on separate lines so one binge can't swamp another.
     // Combined is the true weighted average over every rating in the bucket.
-    const round1 = (x: number): number => Math.round(x * 10) / 10
     const bucketOf = (t: number): number => (period === 'all' ? new Date(t).getFullYear() : new Date(t).getMonth())
     const movieAcc = new Map<number, { sum: number; count: number }>()
     const showAcc = new Map<number, { sum: number; count: number }>()
@@ -404,7 +326,7 @@ export function Stats() {
       }
     }
     if (period !== 'all') {
-      return monthNames.map((label, i) => point(i, label))
+      return MONTHS.map((label, i) => point(i, label))
     }
     const years = [...new Set([...movieAcc.keys(), ...showAcc.keys(), ...seasonAcc.keys(), ...episodeAcc.keys()])].sort((a, b) => a - b)
     return years.map((y) => point(y, String(y)))
@@ -413,45 +335,31 @@ export function Stats() {
   const hasRatingOverTime = ratingOverTime.some(d => d.combined != null)
 
   const typeDist = useMemo(() => {
-    const source = period === 'all' ? watchHistory : periodHistory
     let movies = 0
     let episodes = 0
-    for (const h of source) {
-      if (h.episodeKey) {
-        episodes++
-      } else if (library[h.mediaId]?.mediaType === 'movie') {
-        movies++
-      }
+    for (const h of periodHistory) {
+      if (h.episodeKey) episodes++
+      else if (library[h.mediaId]?.mediaType === 'movie') movies++
     }
     return [
       { name: 'Movies', value: movies, color: COLORS.primary, filter: 'movie' as const },
       { name: 'Episodes', value: episodes, color: COLORS.teal, filter: 'episode' as const }
     ].filter(d => d.value > 0)
-  }, [watchHistory, periodHistory, period, library])
+  }, [periodHistory, library])
 
   const genreDist = useMemo(() => {
     const counts: Record<number, number> = {}
-    const seenMedia = new Set<string>()
-    for (const h of periodHistory) {
-      if (seenMedia.has(h.mediaId)) continue
-      seenMedia.add(h.mediaId)
-      for (const gid of (library[h.mediaId]?.genreIds ?? [])) {
-        counts[gid] = (counts[gid] ?? 0) + 1
-      }
-    }
+    for (const e of titles) for (const id of e.genreIds ?? []) counts[id] = (counts[id] ?? 0) + 1
     return Object.entries(counts)
-      .filter(([id]) => GENRE_NAMES[Number(id)] != null)
       .map(([id, count]) => ({ id: Number(id), name: GENRE_NAMES[Number(id)], count }))
+      .filter(g => g.name)
       .sort((a, b) => b.count - a.count)
       .slice(0, 8)
-  }, [periodHistory, library])
+  }, [titles])
 
   const decadeDist = useMemo(() => {
-    const source = period === 'all'
-      ? watched
-      : [...new Set(periodHistory.map(h => h.mediaId))].map(id => library[id]).filter((e): e is NonNullable<typeof e> => !!e)
     const counts: Record<number, number> = {}
-    for (const e of source) {
+    for (const e of titles) {
       if (e.releaseYear) {
         const decade = Math.floor(e.releaseYear / 10) * 10
         counts[decade] = (counts[decade] ?? 0) + 1
@@ -460,152 +368,41 @@ export function Stats() {
     return Object.entries(counts)
       .map(([decade, count]) => ({ decade: `${decade}s`, count }))
       .sort((a, b) => parseInt(a.decade) - parseInt(b.decade))
-  }, [watched, periodHistory, period, library])
+  }, [titles])
 
+  // Plays per day of the year, or per calendar day of all years together.
   const heatmapData = useMemo(() => {
-    const result: Record<string, number> = {}
-    if (period === 'all') {
-      for (const h of watchHistory) {
-        const d = new Date(h.watchedAt)
-        const key = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        result[key] = (result[key] ?? 0) + 1
-      }
-    } else {
-      const y = period as number
-      const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
-      const daysInYear = isLeap ? 366 : 365
-      const startDate = new Date(y, 0, 1)
-      for (let i = 0; i < daysInYear; i++) {
-        const d = new Date(startDate)
-        d.setDate(d.getDate() + i)
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        result[key] = 0
-      }
-      for (const h of periodHistory) {
-        const d = new Date(h.watchedAt)
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        if (key in result) result[key]++
-      }
-    }
-    return result
-  }, [watchHistory, periodHistory, period])
-
-  const heatmapHasData = useMemo(() => Object.values(heatmapData).some(v => v > 0), [heatmapData])
-
-  const movieStats = useMemo(() => {
-    const playCounts: Record<string, number> = {}
-    const source = period === 'all' ? watchHistory : periodHistory
-    for (const h of source) {
-      if (h.episodeKey) continue
-      const entry = library[h.mediaId]
-      if (!entry || entry.mediaType !== 'movie') continue
-      playCounts[h.mediaId] = (playCounts[h.mediaId] ?? 0) + 1
-    }
-    const stats: Array<{ entry: LibraryEntry; plays: number; minutes: number }> = []
-    for (const [id, plays] of Object.entries(playCounts)) {
-      const entry = library[id]
-      if (!entry) continue
-      stats.push({ entry, plays, minutes: plays * (entry.runtime ?? 0) })
-    }
-    return stats
-  }, [watchHistory, periodHistory, period, library])
-
-  const mostWatchedMovies = useMemo(() => {
-    return [...movieStats]
-      .sort((a, b) => movieSort === 'time' ? b.minutes - a.minutes : b.plays - a.plays)
-      .slice(0, 10)
-  }, [movieStats, movieSort])
-
-  const showStats = useMemo(() => {
-    const stats: Array<{ entry: LibraryEntry; episodes: number; minutes: number }> = []
-    if (period === 'all') {
-      for (const e of entries) {
-        if (e.mediaType !== 'tv' && e.mediaType !== 'anime') continue
-        const watched = Object.values(e.tvProgress ?? {}).filter(v => v.watchedAt)
-        if (watched.length === 0) continue
-        const minutes = watched.reduce((sum, p) => sum + (p.runtime ?? e.runtime ?? 0), 0)
-        stats.push({ entry: e, episodes: watched.length, minutes })
-      }
-      return stats
-    }
-    const counts: Record<string, { episodes: number; minutes: number }> = {}
+    const counts: Record<string, number> = {}
     for (const h of periodHistory) {
-      if (!h.episodeKey) continue
+      const day = period === 'all' ? dayKey(h.watchedAt).slice(5) : dayKey(h.watchedAt)
+      counts[day] = (counts[day] ?? 0) + 1
+    }
+    return counts
+  }, [periodHistory, period])
+
+  // A movie counts its plays, a show its different episodes: a rewatch only adds to its time.
+  const mostWatched = useMemo(() => {
+    const totals = new Map<string, { entry: LibraryEntry; count: number; minutes: number }>()
+    const seen = new Set<string>()
+    for (const h of periodHistory) {
       const entry = library[h.mediaId]
-      if (!entry || (entry.mediaType !== 'tv' && entry.mediaType !== 'anime')) continue
-      const agg = counts[h.mediaId] ?? { episodes: 0, minutes: 0 }
-      agg.episodes += 1
-      agg.minutes += playMinutes(entry, h.episodeKey)
-      counts[h.mediaId] = agg
-    }
-    for (const [id, { episodes, minutes }] of Object.entries(counts)) {
-      const entry = library[id]
       if (!entry) continue
-      stats.push({ entry, episodes, minutes })
+      const t = totals.get(entry.id) ?? { entry, count: 0, minutes: 0 }
+      const episode = `${entry.id}::${h.episodeKey}`
+      if (!h.episodeKey || !seen.has(episode)) t.count++
+      seen.add(episode)
+      t.minutes += playMinutes(entry, h.episodeKey)
+      totals.set(entry.id, t)
     }
-    return stats
-  }, [entries, periodHistory, period, library])
+    return [...totals.values()]
+  }, [periodHistory, library])
 
-  const mostWatchedShows = useMemo(() => {
-    return [...showStats]
-      .sort((a, b) => showSort === 'time' ? b.minutes - a.minutes : b.episodes - a.episodes)
-      .slice(0, 10)
-  }, [showStats, showSort])
-
-  type RatedRow = {
-    entry: LibraryEntry
-    rating: number
-    episodeKey?: string
-    episodeTitle?: string
-  }
-
-  // Every rating the user has set, derived from the library (the single home for
-  // ratings): a movie/show's overall rating (userRating) and each episode's own
-  // rating (tvProgress[key].rating). Plays carry none. Scoped to the period by
-  // when each thing was watched. Episode titles, which the library doesn't store,
-  // are pulled from the matching play.
-  const topRatedByKind = useMemo(() => {
-    // Episode titles aren't stored on the library entry; pull them from a play.
-    const epTitleByKey = new Map<string, string>()
-    for (const h of watchHistory) {
-      if (h.episodeKey && h.episodeTitle && !epTitleByKey.has(`${h.mediaId}::${h.episodeKey}`)) {
-        epTitleByKey.set(`${h.mediaId}::${h.episodeKey}`, h.episodeTitle)
-      }
-    }
-
-    const movies: RatedRow[] = []
-    const episodes: RatedRow[] = []
-    const tvShows: RatedRow[] = []
-    for (const e of entries) {
-      const isShow = e.mediaType === 'tv' || e.mediaType === 'anime'
-
-      if (isShow && e.tvProgress) {
-        for (const [epKey, p] of Object.entries(e.tvProgress)) {
-          if (p.rating == null) continue
-          if (!inPeriod(p.watchedAt, period)) continue
-          episodes.push({ entry: e, rating: p.rating, episodeKey: epKey, episodeTitle: epTitleByKey.get(`${e.id}::${epKey}`) })
-        }
-      }
-
-      if (e.userRating == null) continue
-      const watchedInPeriod = period === 'all'
-        || playInPeriod.has(e.id)
-        || inPeriod(e.watchedDate, period)
-        || (isShow && Object.values(e.tvProgress ?? {}).some((p) => inPeriod(p.watchedAt, period)))
-      if (!watchedInPeriod) continue
-      if (e.mediaType === 'movie') movies.push({ entry: e, rating: e.userRating })
-      else if (isShow) tvShows.push({ entry: e, rating: e.userRating })
-    }
-    const byRating = (a: RatedRow, b: RatedRow) => b.rating - a.rating
-    return {
-      all: [...movies, ...episodes, ...tvShows].sort(byRating).slice(0, 8),
-      movies: [...movies].sort(byRating).slice(0, 8),
-      tv: [...tvShows].sort(byRating).slice(0, 8),
-      episodes: [...episodes].sort(byRating).slice(0, 8)
-    }
-  }, [watchHistory, period, entries, playInPeriod])
-
-  const topRated = topRatedByKind[topRatedKind]
+  const topTen = (movies: boolean, by: 'count' | 'minutes') => mostWatched
+    .filter(({ entry }) => (entry.mediaType === 'movie') === movies)
+    .sort((a, b) => b[by] - a[by])
+    .slice(0, 10)
+  const mostWatchedMovies = topTen(true, movieSort === 'time' ? 'minutes' : 'count')
+  const mostWatchedShows = topTen(false, showSort === 'time' ? 'minutes' : 'count')
 
   if (entries.length === 0 && watchHistory.length === 0) {
     return (
@@ -628,7 +425,7 @@ export function Stats() {
             <h1 className="font-serif text-3xl font-normal leading-tight">Statistics</h1>
             <p className="text-xs text-muted-foreground mt-1">
               {period === 'all'
-                ? `${watchHistory.length.toLocaleString()} log entries across all time`
+                ? `${periodHistory.length.toLocaleString()} log entries across all time`
                 : `${periodHistory.length.toLocaleString()} log entries in ${period}`}
             </p>
           </div>
@@ -637,6 +434,7 @@ export function Stats() {
               <button
                 key={String(y)}
                 onClick={() => handleSetPeriod(y)}
+                aria-pressed={period === y}
                 className={cn(
                   'px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer whitespace-nowrap flex-shrink-0',
                   period === y
@@ -653,19 +451,19 @@ export function Stats() {
         {/* At a glance */}
         <section className="space-y-3">
           <CategoryHeader title="At a glance" />
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatBox icon={Film} label="Movies" value={moviesWatched} tone="primary" />
             <StatBox icon={Tv} label="TV Shows" value={showsWatched} tone="teal" />
             <StatBox icon={BarChart2} label="Episodes" value={episodesWatched} tone="warning" />
-            <StatBox icon={Clock} label="Log entries" value={totalLogEntries} tone="success" />
+            <StatBox icon={Clock} label="Log entries" value={periodHistory.length} tone="success" />
           </div>
           {(totalMinutes > 0 || rewatchCount > 0) && (
-            <div className={cn('grid gap-3', totalMinutes > 0 && rewatchCount > 0 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2')}>
+            <div className={cn('grid gap-3', totalMinutes > 0 && rewatchCount > 0 ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-2')}>
               {totalMinutes > 0 && (
                 <StatBox
                   icon={Clock}
                   label={period === 'all' ? 'Hours watched' : `Hours in ${period}`}
-                  valueStr={fmtHours(totalMinutes)}
+                  valueStr={fmtRuntime(totalMinutes)}
                   tone="info"
                 />
               )}
@@ -687,7 +485,7 @@ export function Stats() {
             <CategoryHeader title="Watching pace" />
             <div className="space-y-1.5">
               <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 font-medium px-0.5">On days with activity</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <StatBox icon={CalendarDays} label="Active days" value={activeDays} tone="teal" />
                 {totalMinutes > 0 && (
                   <StatBox icon={Timer} label="Time / day" valueStr={fmtAvgTime(avgMinutesPerDay)} tone="info" />
@@ -705,7 +503,7 @@ export function Stats() {
                 <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 font-medium px-0.5">
                   Across all {totalPeriodDays.toLocaleString()} days
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
                   {totalMinutes > 0 && (
                     <StatBox icon={Timer} label="Time / day" valueStr={fmtAvgTime(avgMinutesPerAllDays)} tone="info" />
                   )}
@@ -725,140 +523,137 @@ export function Stats() {
         )}
 
         {/* Ratings */}
-        {(periodRatings.length > 0 || ratingDist.some(d => d.count > 0) || hasRatingOverTime) && (
+        {(rated.length > 0 || hasRatingOverTime) && (
           <section className="space-y-3">
             <CategoryHeader title="Ratings" />
-            {periodRatings.length > 0 && (
-              <div className="grid grid-cols-3 gap-3">
+            {rated.length > 0 && (
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
                 <StatBox
                   icon={BarChart3}
                   label="Ratings given"
-                  value={periodRatings.length}
+                  value={rated.length}
                   tone="warning"
                 />
                 <StatBox
                   icon={Star}
                   label="Average rating"
-                  valueStr={avgRating != null ? fmtRating(round1(avgRating), settings.ratingSystem as '10star' | '5star') : 'N/A'}
+                  valueStr={fmtRating(avgRating, settings.ratingSystem)}
                   tone="warning"
                 />
                 <StatBox
                   icon={Sparkles}
                   label="Most given"
-                  valueStr={[...ratingDist].sort((a, b) => b.count - a.count)[0]?.rating ?? 'N/A'}
+                  valueStr={fmtRating(ratingDist.reduce((most, d) => d.count > most.count ? d : most).r, settings.ratingSystem)}
                   tone="warning"
                 />
               </div>
             )}
-            {(ratingDist.some(d => d.count > 0) || hasRatingOverTime) && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {ratingDist.some(d => d.count > 0) && (
-                  <Card>
-                    <ChartCardHeader
-                      icon={BarChart3}
-                      title="Rating Distribution"
-                      tone="warning"
-                      subtitle={avgRating != null
-                        ? `Average ${fmtRating(round1(avgRating), settings.ratingSystem as '10star' | '5star')} across ${periodRatings.length} ratings`
-                        : undefined}
-                    />
-                    <CardContent>
-                      <ResponsiveContainer width="100%" height={180}>
-                        <BarChart
-                          data={ratingDist}
-                          margin={{ top: 8, right: 4, left: -20, bottom: 0 }}
-                          className="cursor-pointer"
-                          onClick={(e: { activePayload?: Array<{ payload?: { r?: number; count?: number } }> }) => {
-                            const data = e?.activePayload?.[0]?.payload
-                            if (!data?.r || !data.count) return
-                            navigate(buildLogUrl({ rating: data.r }))
-                          }}
-                        >
-                          <defs>
-                            <linearGradient id="ratingBarFill" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor={COLORS.warning} stopOpacity={0.95} />
-                              <stop offset="100%" stopColor={COLORS.warning} stopOpacity={0.55} />
-                            </linearGradient>
-                          </defs>
-                          <XAxis dataKey="rating" tick={{ fontSize: 10, fill: COLORS.muted }} />
-                          <YAxis tick={{ fontSize: 10, fill: COLORS.muted }} allowDecimals={false} />
-                          <Tooltip
-                            contentStyle={TOOLTIP_STYLE}
-                            labelStyle={TOOLTIP_LABEL_STYLE}
-                            itemStyle={TOOLTIP_ITEM_STYLE}
-                            cursor={cursorFill('44 84% 59%')}
-                          />
-                          {avgRatingBar && (
-                            <ReferenceLine x={avgRatingBar} stroke={COLORS.warning} strokeDasharray="3 3" label={{ value: 'avg', fill: COLORS.warning, fontSize: 10 }} />
-                          )}
-                          <Bar dataKey="count" name="Ratings" fill="url(#ratingBarFill)" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </CardContent>
-                  </Card>
-                )}
-                {hasRatingOverTime && (
-                  <Card>
-                    <ChartCardHeader
-                      icon={TrendingUp}
-                      title="Average Rating Over Time"
-                      tone="warning"
-                      subtitle={period === 'all' ? 'Yearly average by date rated (movies, shows, seasons, episodes, combined)' : 'Monthly average by date rated (movies, shows, seasons, episodes, combined)'}
-                    />
-                    <CardContent>
-                      <ResponsiveContainer width="100%" height={190}>
-                        <LineChart data={ratingOverTime} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke={COLORS.border} vertical={false} />
-                          <XAxis dataKey="label" tick={{ fontSize: 10, fill: COLORS.muted }} />
-                          <YAxis
-                            tick={{ fontSize: 10, fill: COLORS.muted }}
-                            domain={[1, maxStars]}
-                            allowDecimals={false}
-                          />
-                          <Tooltip
-                            contentStyle={TOOLTIP_STYLE}
-                            labelStyle={TOOLTIP_LABEL_STYLE}
-                            itemStyle={TOOLTIP_ITEM_STYLE}
-                            formatter={(val, name) => [val != null ? `${val}★` : 'No data', name]}
-                          />
-                          <Legend wrapperStyle={{ fontSize: 11, color: COLORS.muted }} />
-                          <Line
-                            type="monotone" dataKey="movies" name="Movies"
-                            stroke={COLORS.info} strokeWidth={2} connectNulls
-                            dot={{ fill: COLORS.info, r: 3, strokeWidth: 0 }}
-                            activeDot={{ fill: COLORS.info, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
-                          />
-                          <Line
-                            type="monotone" dataKey="shows" name="Shows"
-                            stroke={COLORS.primary} strokeWidth={2} connectNulls
-                            dot={{ fill: COLORS.primary, r: 3, strokeWidth: 0 }}
-                            activeDot={{ fill: COLORS.primary, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
-                          />
-                          <Line
-                            type="monotone" dataKey="seasons" name="Seasons"
-                            stroke={COLORS.success} strokeWidth={2} connectNulls
-                            dot={{ fill: COLORS.success, r: 3, strokeWidth: 0 }}
-                            activeDot={{ fill: COLORS.success, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
-                          />
-                          <Line
-                            type="monotone" dataKey="episodes" name="Episodes"
-                            stroke={COLORS.teal} strokeWidth={2} connectNulls
-                            dot={{ fill: COLORS.teal, r: 3, strokeWidth: 0 }}
-                            activeDot={{ fill: COLORS.teal, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
-                          />
-                          <Line
-                            type="monotone" dataKey="combined" name="Combined"
-                            stroke={COLORS.warning} strokeWidth={2.5} connectNulls
-                            dot={{ fill: COLORS.warning, r: 3, strokeWidth: 0 }}
-                            activeDot={{ fill: COLORS.warning, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-            )}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {rated.length > 0 && (
+                <Card>
+                  <ChartCardHeader
+                    icon={BarChart3}
+                    title="Rating Distribution"
+                    tone="warning"
+                    subtitle={`Average ${fmtRating(avgRating, settings.ratingSystem)} across ${rated.length} ratings`}
+                  />
+                  <CardContent>
+                    <ResponsiveContainer width="100%" height={180}>
+                      <BarChart
+                        data={ratingDist}
+                        margin={{ top: 8, right: 4, left: -20, bottom: 0 }}
+                        className="cursor-pointer"
+                        onClick={(e: { activePayload?: Array<{ payload?: { r?: number; count?: number } }> }) => {
+                          const data = e?.activePayload?.[0]?.payload
+                          if (!data?.r || !data.count) return
+                          navigate(buildLogUrl({ rating: data.r }))
+                        }}
+                      >
+                        <defs>
+                          <linearGradient id="ratingBarFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={COLORS.warning} stopOpacity={0.95} />
+                            <stop offset="100%" stopColor={COLORS.warning} stopOpacity={0.55} />
+                          </linearGradient>
+                        </defs>
+                        <XAxis dataKey="r" tick={{ fontSize: 10, fill: COLORS.muted }} />
+                        <YAxis tick={{ fontSize: 10, fill: COLORS.muted }} allowDecimals={false} />
+                        <Tooltip
+                          contentStyle={TOOLTIP_STYLE}
+                          labelStyle={TOOLTIP_LABEL_STYLE}
+                          itemStyle={TOOLTIP_ITEM_STYLE}
+                          labelFormatter={(r: number) => fmtRating(r, settings.ratingSystem)}
+                          cursor={cursorFill('44 84% 59%')}
+                        />
+                        {avgRating != null && (
+                          <ReferenceLine x={Math.round(avgRating)} stroke={COLORS.warning} strokeDasharray="3 3" label={{ value: 'avg', fill: COLORS.warning, fontSize: 10 }} />
+                        )}
+                        <Bar dataKey="count" name="Ratings" fill="url(#ratingBarFill)" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+              )}
+              {hasRatingOverTime && (
+                <Card>
+                  <ChartCardHeader
+                    icon={TrendingUp}
+                    title="Average Rating Over Time"
+                    tone="warning"
+                    subtitle={period === 'all' ? 'Yearly average by date rated (movies, shows, seasons, episodes, combined)' : 'Monthly average by date rated (movies, shows, seasons, episodes, combined)'}
+                  />
+                  <CardContent>
+                    <ResponsiveContainer width="100%" height={190}>
+                      <LineChart data={ratingOverTime} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={COLORS.border} vertical={false} />
+                        <XAxis dataKey="label" tick={{ fontSize: 10, fill: COLORS.muted }} />
+                        <YAxis
+                          tick={{ fontSize: 10, fill: COLORS.muted }}
+                          domain={[1, maxStars]}
+                          allowDecimals={false}
+                        />
+                        <Tooltip
+                          contentStyle={TOOLTIP_STYLE}
+                          labelStyle={TOOLTIP_LABEL_STYLE}
+                          itemStyle={TOOLTIP_ITEM_STYLE}
+                          formatter={(val, name) => [val != null ? fmtRating(Number(val), settings.ratingSystem) : 'No data', name]}
+                        />
+                        <Legend wrapperStyle={{ fontSize: 11, color: COLORS.muted }} />
+                        <Line
+                          type="monotone" dataKey="movies" name="Movies"
+                          stroke={COLORS.info} strokeWidth={2} connectNulls
+                          dot={{ fill: COLORS.info, r: 3, strokeWidth: 0 }}
+                          activeDot={{ fill: COLORS.info, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
+                        />
+                        <Line
+                          type="monotone" dataKey="shows" name="Shows"
+                          stroke={COLORS.primary} strokeWidth={2} connectNulls
+                          dot={{ fill: COLORS.primary, r: 3, strokeWidth: 0 }}
+                          activeDot={{ fill: COLORS.primary, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
+                        />
+                        <Line
+                          type="monotone" dataKey="seasons" name="Seasons"
+                          stroke={COLORS.success} strokeWidth={2} connectNulls
+                          dot={{ fill: COLORS.success, r: 3, strokeWidth: 0 }}
+                          activeDot={{ fill: COLORS.success, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
+                        />
+                        <Line
+                          type="monotone" dataKey="episodes" name="Episodes"
+                          stroke={COLORS.teal} strokeWidth={2} connectNulls
+                          dot={{ fill: COLORS.teal, r: 3, strokeWidth: 0 }}
+                          activeDot={{ fill: COLORS.teal, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
+                        />
+                        <Line
+                          type="monotone" dataKey="combined" name="Combined"
+                          stroke={COLORS.warning} strokeWidth={2.5} connectNulls
+                          dot={{ fill: COLORS.warning, r: 3, strokeWidth: 0 }}
+                          activeDot={{ fill: COLORS.warning, r: 5, stroke: COLORS.card, strokeWidth: 2 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
           </section>
         )}
 
@@ -1046,9 +841,9 @@ export function Stats() {
                         if (Number.isNaN(year)) return
                         navigate(`/log?year=${year}`)
                       } else {
-                        const monthIdx = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].indexOf(data.label)
+                        const monthIdx = MONTHS.indexOf(data.label)
                         if (monthIdx < 0) return
-                        const y = period as number
+                        const y = period
                         const mm = String(monthIdx + 1).padStart(2, '0')
                         const lastDay = new Date(y, monthIdx + 1, 0).getDate()
                         const dd = String(lastDay).padStart(2, '0')
@@ -1076,7 +871,7 @@ export function Stats() {
                 </ResponsiveContainer>
               </CardContent>
             </Card>
-            {heatmapHasData && (
+            {periodHistory.length > 0 && (
               <Card>
                 <ChartCardHeader
                   icon={Flame}
@@ -1093,8 +888,7 @@ export function Stats() {
         )}
 
         {/* Top picks */}
-        {(mostWatchedMovies.length > 0 || mostWatchedShows.length > 0
-          || topRatedByKind.all.length > 0) && (
+        {(mostWatched.length > 0 || rated.length > 0) && (
         <section className="space-y-3">
           <CategoryHeader title="Top picks" />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
@@ -1109,16 +903,16 @@ export function Stats() {
                     <SortToggle
                       value={movieSort}
                       options={[{ value: 'plays', label: 'Plays' }, { value: 'time', label: 'Time' }]}
-                      onChange={handleSetMovieSort}
+                      onChange={setMovieSort}
                     />
                     <SeeMoreButton
-                      onClick={() => navigate(`/log?sortOrder=${movieSort === 'time' ? 'watchtime_desc' : 'plays_desc'}&mediaFilter=movie`)}
+                      onClick={() => navigate(buildLogUrl({ mediaFilter: 'movie' }))}
                     />
                   </>
                 }
               />
               <CardContent className="p-0">
-                {mostWatchedMovies.map(({ entry: e, plays, minutes }, i) => (
+                {mostWatchedMovies.map(({ entry: e, count, minutes }, i) => (
                   <LeaderboardRow
                     key={e.id}
                     rank={i}
@@ -1126,7 +920,7 @@ export function Stats() {
                     subtitle={e.releaseYear ? String(e.releaseYear) : undefined}
                     badge={
                       <MetricBadge tone="primary" icon={Film}>
-                        {movieSort === 'time' ? fmtHours(minutes) : `${plays} ${plays === 1 ? 'play' : 'plays'}`}
+                        {movieSort === 'time' ? fmtRuntime(minutes) || '0m' : `${count} ${count === 1 ? 'play' : 'plays'}`}
                       </MetricBadge>
                     }
                     onClick={() => navigate(`/detail/${e.mediaType}/${e.tmdbId}`, { state: { backLabel: 'Stats' } })}
@@ -1147,16 +941,16 @@ export function Stats() {
                     <SortToggle
                       value={showSort}
                       options={[{ value: 'episodes', label: 'Episodes' }, { value: 'time', label: 'Time' }]}
-                      onChange={handleSetShowSort}
+                      onChange={setShowSort}
                     />
                     <SeeMoreButton
-                      onClick={() => navigate(`/log?sortOrder=${showSort === 'time' ? 'watchtime_desc' : 'episodes_desc'}&mediaFilter=episode`)}
+                      onClick={() => navigate(buildLogUrl({ mediaFilter: 'episode' }))}
                     />
                   </>
                 }
               />
               <CardContent className="p-0">
-                {mostWatchedShows.map(({ entry: e, episodes, minutes }, i) => (
+                {mostWatchedShows.map(({ entry: e, count, minutes }, i) => (
                   <LeaderboardRow
                     key={e.id}
                     rank={i}
@@ -1164,7 +958,7 @@ export function Stats() {
                     subtitle={e.releaseYear ? String(e.releaseYear) : undefined}
                     badge={
                       <MetricBadge tone="teal" icon={Tv}>
-                        {showSort === 'time' ? fmtHours(minutes) : `${episodes} ep`}
+                        {showSort === 'time' ? fmtRuntime(minutes) || '0m' : `${count} ep`}
                       </MetricBadge>
                     }
                     onClick={() => navigate(`/detail/${e.mediaType}/${e.tmdbId}`, { state: { backLabel: 'Stats' } })}
@@ -1176,8 +970,7 @@ export function Stats() {
         </div>
 
         {/* Top rated */}
-        {(topRatedByKind.all.length > 0 || topRatedByKind.movies.length > 0
-          || topRatedByKind.tv.length > 0 || topRatedByKind.episodes.length > 0) && (
+        {rated.some(r => r.kind !== 'seasons') && (
           <Card>
             <ChartCardHeader
               icon={Star}
@@ -1193,17 +986,13 @@ export function Stats() {
                       { value: 'tv', label: 'TV' },
                       { value: 'episodes', label: 'Episodes' }
                     ]}
-                    onChange={handleSetTopRatedKind}
+                    onChange={setTopRatedKind}
                   />
                   <SeeMoreButton
-                    onClick={() => {
-                      const params = new URLSearchParams({ sortOrder: 'rating_desc' })
-                      if (topRatedKind === 'movies') params.set('mediaFilter', 'movie')
-                      else if (topRatedKind === 'tv') params.set('mediaFilter', 'tv')
-                      else if (topRatedKind === 'episodes') params.set('mediaFilter', 'episode')
-                      if (period !== 'all') params.set('year', String(period))
-                      navigate(`/log?${params.toString()}`)
-                    }}
+                    onClick={() => navigate(buildLogUrl({
+                      sortOrder: 'rating_desc',
+                      mediaFilter: { all: 'all', movies: 'movie', tv: 'tv', episodes: 'episode' }[topRatedKind],
+                    }))}
                   />
                 </>
               }
@@ -1214,22 +1003,19 @@ export function Stats() {
                   No rated {topRatedKind === 'all' ? 'entries' : topRatedKind} yet in this period.
                 </p>
               ) : (
-                topRated.map((row, i) => {
-                  const e = row.entry
-                  const isEpisode = !!row.episodeKey
-                  const epLabel = row.episodeKey
-                    ? `S${row.episodeKey.split(':')[0]}E${row.episodeKey.split(':')[1]}`
-                    : null
-                  const epName = row.episodeTitle?.replace(/^S\d+E\d+:?\s*/, '') ?? ''
+                topRated.map(({ entry: e, rating, episodeKey }, i) => {
+                  // The library doesn't store episode titles, plays do.
+                  const epName = episodeKey && playsOf(watchHistory, `${e.id}::${episodeKey}`)
+                    .find(h => h.episodeTitle)?.episodeTitle?.replace(/^S\d+E\d+:?\s*/, '')
                   return (
                     <LeaderboardRow
-                      key={`${e.id}::${row.episodeKey ?? ''}`}
+                      key={`${e.id}::${episodeKey ?? ''}`}
                       rank={i}
                       entry={e}
                       subtitle={
-                        isEpisode ? (
+                        episodeKey ? (
                           <>
-                            <span className="font-mono text-info">{epLabel}</span>
+                            <span className="font-mono text-info">{episodeLabel(episodeKey)}</span>
                             {epName && <span className="truncate">{epName}</span>}
                             <MediaTypeTag mediaType={e.mediaType} />
                           </>
@@ -1242,12 +1028,12 @@ export function Stats() {
                       }
                       badge={
                         <MetricBadge tone="warning" icon={Star} iconFilled>
-                          {fmtRating(row.rating, settings.ratingSystem as '10star' | '5star')}
+                          {fmtRating(rating, settings.ratingSystem)}
                         </MetricBadge>
                       }
                       onClick={() => {
-                        if (isEpisode && row.episodeKey) {
-                          navigate(`/log?episodeKey=${row.episodeKey}&mediaId=${e.id}`)
+                        if (episodeKey) {
+                          navigate(`/log?episodeKey=${episodeKey}&mediaId=${e.id}`)
                         } else {
                           navigate(`/detail/${e.mediaType}/${e.tmdbId}`, { state: { backLabel: 'Stats' } })
                         }
@@ -1270,7 +1056,7 @@ function buildHeatmapGrid(
   startDate: Date,
   endDate: Date,
   data: Record<string, number>,
-  useDayOfYearKey = false
+  allYears: boolean
 ): { weeks: Array<Array<{ date: string; count: number } | null>>; labels: Record<number, string> } {
   const startPadded = new Date(startDate)
   startPadded.setDate(startPadded.getDate() - startPadded.getDay())
@@ -1278,9 +1064,7 @@ function buildHeatmapGrid(
   const cells: Array<{ date: string; count: number } | null> = []
   const cursor = new Date(startPadded)
   while (cursor <= endDate) {
-    const key = useDayOfYearKey
-      ? `${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`
-      : `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`
+    const key = allYears ? dayKey(cursor).slice(5) : dayKey(cursor)
     cells.push(cursor >= startDate ? { date: key, count: data[key] ?? 0 } : null)
     cursor.setDate(cursor.getDate() + 1)
   }
@@ -1293,8 +1077,7 @@ function buildHeatmapGrid(
 }
 
 function buildMonthLabels(
-  weeks: Array<Array<{ date: string; count: number } | null>>,
-  includeYear = false
+  weeks: Array<Array<{ date: string; count: number } | null>>
 ): Record<number, string> {
   const labels: Record<number, string> = {}
   let lastMonth = -1
@@ -1322,10 +1105,7 @@ function buildMonthLabels(
       lastYear = y
       return
     }
-    const monthStr = d.toLocaleDateString('en-US', { month: 'short' })
-    labels[wi] = includeYear && (m === 0 || y !== lastYear)
-      ? `${monthStr} '${String(y).slice(2)}`
-      : monthStr
+    labels[wi] = MONTHS[m]
     lastMonth = m
     lastYear = y
     lastLabelWi = wi
@@ -1334,17 +1114,14 @@ function buildMonthLabels(
 }
 
 function HeatmapGrid({
-  weeks, labels, maxCount, setTooltip, showLegend, onDayClick
+  weeks, labels, maxCount, setTooltip, onDayClick
 }: {
   weeks: Array<Array<{ date: string; count: number } | null>>
   labels: Record<number, string>
   maxCount: number
   setTooltip: (t: { date: string; count: number; x: number; y: number } | null) => void
-  showLegend?: boolean
-  onDayClick?: (day: { date: string; count: number }) => void
+  onDayClick: (day: { date: string; count: number }) => void
 }) {
-  const navigate = useNavigate()
-
   const getCellClass = (count: number): string => {
     if (count === 0) return 'bg-secondary/60'
     const ratio = count / maxCount
@@ -1387,29 +1164,27 @@ function HeatmapGrid({
                     className={cn(
                       'h-3 w-3 rounded-sm transition-opacity',
                       day ? getCellClass(day.count) : 'bg-transparent',
-                      day ? 'cursor-pointer hover:ring-1 hover:ring-primary/60 hover:ring-offset-[1px] hover:ring-offset-background' : ''
+                      day?.count ? 'cursor-pointer hover:ring-1 hover:ring-primary/60 hover:ring-offset-[1px] hover:ring-offset-background' : ''
                     )}
                     onMouseEnter={day ? (e) => {
                       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
                       setTooltip({ date: day.date, count: day.count, x: rect.left + rect.width / 2, y: rect.top })
                     } : undefined}
                     onMouseLeave={() => setTooltip(null)}
-                    onClick={day ? () => onDayClick ? onDayClick(day) : navigate(`/log?date=${day.date}`) : undefined}
+                    onClick={day?.count ? () => onDayClick(day) : undefined}
                   />
                 ))}
               </div>
             ))}
           </div>
         </div>
-        {showLegend && (
-          <div className="flex items-center gap-1.5 mt-2 ml-8">
-            <span className="text-[9px] text-muted-foreground">Less</span>
-            {(['bg-secondary/60', 'bg-primary/30', 'bg-primary/55', 'bg-primary/75', 'bg-primary'] as const).map((cls, i) => (
-              <div key={i} className={cn('h-3 w-3 rounded-sm', cls)} />
-            ))}
-            <span className="text-[9px] text-muted-foreground">More</span>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 mt-2 ml-8">
+          <span className="text-[9px] text-muted-foreground">Less</span>
+          {(['bg-secondary/60', 'bg-primary/30', 'bg-primary/55', 'bg-primary/75', 'bg-primary'] as const).map((cls, i) => (
+            <div key={i} className={cn('h-3 w-3 rounded-sm', cls)} />
+          ))}
+          <span className="text-[9px] text-muted-foreground">More</span>
+        </div>
       </div>
     </div>
   )
@@ -1432,34 +1207,17 @@ function WatchHeatmap({
 
     if (year === 'all') {
       // Use 2024 (leap year) as reference so Feb 29 appears
-      const startDate = new Date(2024, 0, 1)
-      const endDate = new Date(2024, 11, 31)
-      const { weeks: w } = buildHeatmapGrid(startDate, endDate, data, true)
-      return { weeks: w, labels: buildMonthLabels(w, false) }
+      return buildHeatmapGrid(new Date(2024, 0, 1), new Date(2024, 11, 31), data, true)
     }
 
     const startDate = new Date(year, 0, 1)
     const endDate = year === today.getFullYear() ? today : new Date(year, 11, 31)
-    return buildHeatmapGrid(startDate, endDate, data)
+    return buildHeatmapGrid(startDate, endDate, data, false)
   }, [data, year])
 
-  const fmtTooltipDate = (dateStr: string) => {
-    if (year === 'all') {
-      const d = new Date(`2024-${dateStr}T12:00:00`)
-      return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
-    }
-    const d = new Date(dateStr + 'T12:00:00')
-    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
-  }
-
-  const handleDayClick = (day: { date: string; count: number }) => {
-    if (day.count === 0) return
-    if (year === 'all') {
-      navigate(`/log?monthDay=${day.date}`)
-    } else {
-      navigate(`/log?date=${day.date}`)
-    }
-  }
+  const fmtTooltipDate = (dateStr: string) => parseCellDate(dateStr).toLocaleDateString('en-US', year === 'all'
+    ? { month: 'long', day: 'numeric' }
+    : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
 
   return (
     <>
@@ -1468,8 +1226,7 @@ function WatchHeatmap({
         labels={labels}
         maxCount={maxCount}
         setTooltip={setTooltip}
-        showLegend
-        onDayClick={handleDayClick}
+        onDayClick={(day) => navigate(`/log?${year === 'all' ? 'monthDay' : 'date'}=${day.date}`)}
       />
       {tooltip && ReactDOM.createPortal(
         <div
@@ -1574,6 +1331,7 @@ function SortToggle<T extends string>({
         <button
           key={opt.value}
           onClick={() => onChange(opt.value)}
+          aria-pressed={value === opt.value}
           className={cn(
             'px-2 py-0.5 text-[10px] rounded-sm cursor-pointer transition-colors whitespace-nowrap',
             value === opt.value
@@ -1664,7 +1422,10 @@ function LeaderboardRow({
         )}
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-xs font-medium truncate group-hover:text-primary transition-colors">{entry.title}</p>
+        {/* The row handles the click; as a button the title can be reached by keyboard. */}
+        <button className="block max-w-full text-left text-xs font-medium truncate cursor-pointer group-hover:text-primary transition-colors">
+          {entry.title}
+        </button>
         {subtitle != null && (
           <div className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-2 min-w-0">
             {subtitle}
@@ -1687,12 +1448,11 @@ function MediaTypeTag({ mediaType }: { mediaType: LibraryEntry['mediaType'] }) {
   )
 }
 
-function CategoryHeader({ title, hint }: { title: string; hint?: string }) {
+function CategoryHeader({ title }: { title: string }) {
   return (
     <div className="flex items-center gap-2">
       <h2 className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">{title}</h2>
       <div className="h-px flex-1 bg-border/40" />
-      {hint && <span className="text-[10px] text-muted-foreground/70">{hint}</span>}
     </div>
   )
 }
