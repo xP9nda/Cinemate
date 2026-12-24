@@ -39,7 +39,7 @@ export function Home() {
       .slice(0, 50)
   }, [library])
   const watchlist = useMemo(
-    () => Object.values(library).filter((e) => e.status === 'watchlist').slice(0, 10),
+    () => Object.values(library).filter((e) => e.status === 'watchlist').sort((a, b) => b.addedDate - a.addedDate).slice(0, 10),
     [library]
   )
 
