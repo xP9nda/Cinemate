@@ -21,6 +21,7 @@ import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { ContinueWatchingCard } from '../components/shared/ContinueWatchingCard'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { SortDirection, type SortDir } from '../components/shared/SortDirection'
+import { TabButtons } from '../components/shared/TabButtons'
 import { MediaStatsBar } from '../components/shared/MediaStatsBar'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
@@ -268,22 +269,12 @@ export function Library() {
         </div>
 
         <ScrollableRow>
-          {STATUS_TABS.map(({ value, label }) => (
-            <button
-              key={value}
-              onClick={() => { setTab(value); setSort(readTabSort(value)) }}
-              aria-pressed={tab === value}
-              className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm whitespace-nowrap transition-colors cursor-pointer flex-shrink-0',
-                tab === value
-                  ? 'bg-primary/15 text-primary font-medium'
-                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-              )}
-            >
-              {label}
-              <span className="text-xs opacity-60">{counts[value]}</span>
-            </button>
-          ))}
+          <TabButtons
+            options={STATUS_TABS.map((t) => ({ ...t, count: counts[t.value] }))}
+            value={tab}
+            onChange={(value) => { setTab(value); setSort(readTabSort(value)) }}
+            className="flex-nowrap"
+          />
         </ScrollableRow>
 
         {scopedEntries.length > 0 && (

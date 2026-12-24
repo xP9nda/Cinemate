@@ -435,11 +435,11 @@ export function Log() {
   return (
     <>
     <ScrollArea className="h-full">
-      <div className="view-container p-6 w-full">
+      <div className="view-container p-4 w-full">
         {/* Header */}
-        <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="flex flex-wrap items-center gap-3 mb-3">
           <div className="flex-1 min-w-0">
-            <h1 className="font-serif text-2xl font-normal">Watch Log</h1>
+            <h1 className="font-serif text-xl font-normal">Watch Log</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
               {filtered.length !== watchHistory.length
                 ? `${filtered.length} of ${watchHistory.length} entries`
@@ -503,7 +503,7 @@ export function Log() {
                   placeholder="Search title, episode, note..."
                   value={query}
                   onChange={(e) => setFilter({ query: e.target.value })}
-                  className="pl-8 h-8 text-xs"
+                  className="pl-8 h-8 text-sm"
                   aria-label="Search the watch log"
                 />
               </div>

@@ -7,6 +7,7 @@ import { MediaCard, MediaCardSkeleton } from '../components/shared/MediaCard'
 import { PosterGrid } from '../components/shared/PosterGrid'
 import { LoadMore } from '../components/shared/LoadMore'
 import { EmptyState } from '../components/shared/EmptyState'
+import { TabButtons } from '../components/shared/TabButtons'
 import { Skeleton } from '../components/ui/skeleton'
 import { cn } from '../lib/utils'
 import type { TMDbGenre, TMDbSearchResult } from '../types'
@@ -107,16 +108,11 @@ export function Discover() {
       <div className="p-4 border-b border-border/50 space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
           <h1 className="font-serif text-xl font-normal mr-4">Discover</h1>
-          {MEDIA_TABS.map((tab) => (
-            <button
-              key={tab.value}
-              onClick={() => { setMediaType(tab.value); setSelectedGenre(null) }}
-              aria-pressed={mediaType === tab.value}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-colors cursor-pointer ${mediaType === tab.value ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:bg-secondary'}`}
-            >
-              {tab.icon} {tab.label}
-            </button>
-          ))}
+          <TabButtons
+            options={MEDIA_TABS}
+            value={mediaType}
+            onChange={(type) => { setMediaType(type); setSelectedGenre(null) }}
+          />
         </div>
 
         {/* Sort */}

@@ -4,13 +4,13 @@ import { Search as SearchIcon } from 'lucide-react'
 import { searchMulti, searchMovies, searchTV, searchPeople, isAnime } from '../lib/tmdb'
 import { useStore } from '../lib/store'
 import { usePages } from '../lib/usePages'
-import { cn, profileUrl } from '../lib/utils'
+import { profileUrl } from '../lib/utils'
 import { Input } from '../components/ui/input'
 import { MediaCard, MediaCardSkeleton } from '../components/shared/MediaCard'
 import { PosterGrid } from '../components/shared/PosterGrid'
 import { LoadMore } from '../components/shared/LoadMore'
 import { EmptyState } from '../components/shared/EmptyState'
-import { ScrollableRow } from '../components/shared/ScrollableRow'
+import { TabButtons } from '../components/shared/TabButtons'
 import type { TMDbSearchResult, TMDbPerson } from '../types'
 
 const TABS = [
@@ -74,7 +74,7 @@ export function Search() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="p-4 pb-0 border-b border-border/50">
+      <div className="p-4 border-b border-border/50 space-y-3">
         <div className="relative max-w-2xl">
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
@@ -89,27 +89,16 @@ export function Search() {
         </div>
 
         {/* Tabs */}
-        <ScrollableRow className="mt-3">
-          {TABS.map(({ value, label }) => (
-            <button
-              key={value}
-              onClick={() => { setTab(value); sessionStorage.setItem('search:tab', value) }}
-              aria-pressed={tab === value}
-              className={cn(
-                'px-4 py-2 text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer flex-shrink-0',
-                tab === value
-                  ? 'border-primary text-primary font-medium'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </ScrollableRow>
+        <TabButtons
+          options={TABS}
+          value={tab}
+          onChange={(value) => { setTab(value); sessionStorage.setItem('search:tab', value) }}
+          className="px-1 pt-1"
+        />
       </div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden">
-        <div className="p-6">
+        <div className="p-4">
           {!apiKey ? (
             <EmptyState
               icon={SearchIcon}

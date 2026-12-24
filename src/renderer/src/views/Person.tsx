@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, Cake, Cross, MapPin, Search, Film, SearchX } from 'lucide-react'
 import { getPerson } from '../lib/tmdb'
-import { cn, profileUrl, fmtDate, ageInYears } from '../lib/utils'
+import { profileUrl, fmtDate, ageInYears } from '../lib/utils'
 import {
   ACTING, buildPersonCredits, creditRoleLabel, creditToSearchResult, filterCredits,
   sortDepartments, type CreditMediaType, type CreditSort,
@@ -17,6 +17,7 @@ import { EmptyState } from '../components/shared/EmptyState'
 import { MediaCard } from '../components/shared/MediaCard'
 import { PosterGrid } from '../components/shared/PosterGrid'
 import { ExternalLinks } from '../components/shared/ExternalLinks'
+import { TabButtons } from '../components/shared/TabButtons'
 import type { TMDbPersonDetails } from '../types'
 
 const SORT_LABELS: Record<CreditSort, string> = {
@@ -223,29 +224,19 @@ export function Person() {
 
             {/* Department tabs - only the ones this person actually has credits in */}
             {departments.length > 1 && (
-              <div className="flex flex-wrap gap-1 mb-4">
-                {['all', ...departments].map((dep) => {
-                  const count = dep === 'all'
+              <TabButtons
+                small
+                options={['all', ...departments].map((dep) => ({
+                  value: dep,
+                  label: dep === 'all' ? 'All' : dep === ACTING ? 'Acting' : dep,
+                  count: dep === 'all'
                     ? credits.length
-                    : credits.filter((c) => c.departments.includes(dep)).length
-                  return (
-                    <button
-                      key={dep}
-                      onClick={() => setDepartment(dep)}
-                      aria-pressed={department === dep}
-                      className={cn(
-                        'px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap border',
-                        department === dep
-                          ? 'bg-card text-foreground border-border/60 shadow-sm'
-                          : 'text-muted-foreground border-transparent hover:text-foreground hover:bg-card/40'
-                      )}
-                    >
-                      {dep === 'all' ? 'All' : dep === ACTING ? 'Acting' : dep}
-                      <span className="ml-1 text-muted-foreground/70">{count}</span>
-                    </button>
-                  )
-                })}
-              </div>
+                    : credits.filter((c) => c.departments.includes(dep)).length,
+                }))}
+                value={department}
+                onChange={setDepartment}
+                className="mb-4"
+              />
             )}
 
             {shown.length === 0 ? (

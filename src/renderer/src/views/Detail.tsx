@@ -23,6 +23,7 @@ import { Skeleton } from '../components/ui/skeleton'
 import { Progress } from '../components/ui/progress'
 import { RatingInput } from '../components/shared/RatingInput'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
+import { TabButtons } from '../components/shared/TabButtons'
 import { CastRow, type CastMember } from '../components/shared/CastRow'
 import { ExternalLinks } from '../components/shared/ExternalLinks'
 import { SpoilerText } from '../components/shared/SpoilerText'
@@ -673,23 +674,15 @@ export function Detail() {
               <div className="flex items-center justify-between gap-3 mb-3">
                 <h2 className="font-semibold text-sm">Cast</h2>
                 {cast.guests.length > 0 && (
-                  <div className="flex bg-secondary/60 rounded-md p-0.5 gap-0.5 border border-border/40 flex-shrink-0">
-                    {([['regulars', 'Regulars'], ['guests', 'Guest Stars']] as const).map(([key, label]) => (
-                      <button
-                        key={key}
-                        onClick={() => setCastTab(key)}
-                        aria-pressed={castTab === key}
-                        className={cn(
-                          'px-2.5 py-1 text-xs font-medium rounded-sm cursor-pointer transition-colors whitespace-nowrap',
-                          castTab === key
-                            ? 'bg-card text-foreground shadow-sm ring-1 ring-border/60'
-                            : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
-                        )}
-                      >
-                        {label} ({cast[key].length})
-                      </button>
-                    ))}
-                  </div>
+                  <TabButtons
+                    small
+                    options={[
+                      { value: 'regulars', label: 'Regulars', count: cast.regulars.length },
+                      { value: 'guests', label: 'Guest Stars', count: cast.guests.length },
+                    ]}
+                    value={castTab}
+                    onChange={setCastTab}
+                  />
                 )}
               </div>
               <CastRow

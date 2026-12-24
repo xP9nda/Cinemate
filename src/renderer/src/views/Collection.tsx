@@ -6,6 +6,7 @@ import { cn, fmtDate, posterUrl, resolvePageSize, DEFAULT_PAGINATION } from '../
 import { EmptyState } from '../components/shared/EmptyState'
 import { CollectionForm, FORMAT_LABELS, FORMAT_COLORS } from '../components/shared/CollectionForm'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
+import { TabButtons } from '../components/shared/TabButtons'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ScrollArea } from '../components/ui/scroll-area'
@@ -75,23 +76,18 @@ export function Collection() {
           </Button>
         </div>
 
-        {/* Format summary pills */}
+        {/* Format tabs */}
         {collection.length > 0 && (
-          <div className="flex flex-wrap gap-2 my-3">
-            {(Object.keys(formatCounts) as CollectionFormat[]).map((fmt) => (
-              <button
-                key={fmt}
-                onClick={() => setFormatFilter(formatFilter === fmt ? 'all' : fmt)}
-                aria-pressed={formatFilter === fmt}
-                className={cn(
-                  'flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer',
-                  formatFilter === fmt ? FORMAT_COLORS[fmt] : 'bg-secondary text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {FORMAT_LABELS[fmt]} <span className="opacity-60">({formatCounts[fmt]})</span>
-              </button>
-            ))}
-          </div>
+          <TabButtons
+            options={[
+              { value: 'all', label: 'All', count: collection.length },
+              ...(Object.keys(formatCounts) as CollectionFormat[])
+                .map((fmt) => ({ value: fmt, label: FORMAT_LABELS[fmt], count: formatCounts[fmt] })),
+            ]}
+            value={formatFilter}
+            onChange={setFormatFilter}
+            className="my-3"
+          />
         )}
 
         {/* Search + type filter */}
@@ -103,7 +99,7 @@ export function Collection() {
               aria-label="Search collection"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="pl-8 h-8 text-xs"
+              className="pl-8 h-8 text-sm"
             />
           </div>
           <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as MediaType | 'all')}>

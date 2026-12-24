@@ -12,7 +12,6 @@ import { EmptyState } from '../components/shared/EmptyState'
 import { stripMarkdown } from '../components/shared/MarkdownContent'
 import { ListFormModal } from '../components/shared/ListFormModal'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
-import { ScrollArea } from '../components/ui/scroll-area'
 import { Badge } from '../components/ui/badge'
 import { toast } from 'sonner'
 import type { CustomList, ListRules } from '../types'
@@ -107,10 +106,10 @@ export function Lists() {
   }
 
   return (
-    <ScrollArea className="h-full">
-      <div className="p-4 space-y-4">
+    <div className="flex flex-col h-full">
+      <div className="p-4 border-b border-border/50">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="font-serif text-xl font-normal mr-1">Lists</h1>
+          <h1 className="font-serif text-xl font-normal mr-2">Lists</h1>
           <div className="relative flex-1 min-w-32">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
@@ -137,7 +136,9 @@ export function Lists() {
             <Plus className="h-3.5 w-3.5" /> New List
           </Button>
         </div>
+      </div>
 
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4">
         {lists.length === 0 ? (
           <EmptyState
             icon={ListIcon}
@@ -271,6 +272,6 @@ export function Lists() {
       >
         This action cannot be undone. The list will be permanently deleted.
       </ConfirmDialog>
-    </ScrollArea>
+    </div>
   )
 }

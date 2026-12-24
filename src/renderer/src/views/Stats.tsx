@@ -16,6 +16,7 @@ import {
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { EmptyState } from '../components/shared/EmptyState'
+import { TabButtons } from '../components/shared/TabButtons'
 import {
   BarChart2, BarChart3, Star, Clock, Film, Tv, ArrowRight, Repeat2,
   CalendarDays, Timer, Activity, Sparkles, TrendingUp, PieChart as PieChartIcon,
@@ -418,34 +419,22 @@ export function Stats() {
 
   return (
     <ScrollArea className="h-full">
-      <div className="view-container p-6 w-full space-y-6">
+      <div className="view-container p-4 w-full space-y-6">
         {/* Header with year filter */}
-        <div className="flex items-end justify-between flex-wrap gap-4">
+        <div className="flex items-center justify-between flex-wrap gap-4">
           <div className="min-w-0">
-            <h1 className="font-serif text-3xl font-normal leading-tight">Statistics</h1>
-            <p className="text-xs text-muted-foreground mt-1">
+            <h1 className="font-serif text-xl font-normal">Statistics</h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
               {period === 'all'
                 ? `${periodHistory.length.toLocaleString()} log entries across all time`
                 : `${periodHistory.length.toLocaleString()} log entries in ${period}`}
             </p>
           </div>
-          <div className="flex overflow-x-auto bg-secondary/60 rounded-lg p-0.5 gap-0.5 max-w-full shrink-0 border border-border/40">
-            {yearOptions.map(y => (
-              <button
-                key={String(y)}
-                onClick={() => handleSetPeriod(y)}
-                aria-pressed={period === y}
-                className={cn(
-                  'px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer whitespace-nowrap flex-shrink-0',
-                  period === y
-                    ? 'bg-card text-foreground shadow-sm ring-1 ring-border/60'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
-                )}
-              >
-                {y === 'all' ? 'All time' : String(y)}
-              </button>
-            ))}
-          </div>
+          <TabButtons
+            options={yearOptions.map(y => ({ value: y, label: y === 'all' ? 'All time' : String(y) }))}
+            value={period}
+            onChange={handleSetPeriod}
+          />
         </div>
 
         {/* At a glance */}
@@ -900,7 +889,8 @@ export function Stats() {
                 tone="primary"
                 actions={
                   <>
-                    <SortToggle
+                    <TabButtons
+                      small
                       value={movieSort}
                       options={[{ value: 'plays', label: 'Plays' }, { value: 'time', label: 'Time' }]}
                       onChange={setMovieSort}
@@ -938,7 +928,8 @@ export function Stats() {
                 tone="teal"
                 actions={
                   <>
-                    <SortToggle
+                    <TabButtons
+                      small
                       value={showSort}
                       options={[{ value: 'episodes', label: 'Episodes' }, { value: 'time', label: 'Time' }]}
                       onChange={setShowSort}
@@ -978,7 +969,8 @@ export function Stats() {
               tone="warning"
               actions={
                 <>
-                  <SortToggle
+                  <TabButtons
+                    small
                     value={topRatedKind}
                     options={[
                       { value: 'all', label: 'All' },
@@ -1301,7 +1293,7 @@ function ChartCardHeader({
 }) {
   const t = TONE_STYLES[tone]
   return (
-    <CardHeader className="pb-2 flex flex-row items-center justify-between gap-3 space-y-0">
+    <CardHeader className="pb-2 flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
       <div className="flex items-center gap-2.5 min-w-0">
         <div className={cn('flex h-7 w-7 items-center justify-center rounded-lg flex-shrink-0', t.bg)}>
           <Icon className={cn('h-3.5 w-3.5', t.text)} />
@@ -1315,34 +1307,6 @@ function ChartCardHeader({
       </div>
       {actions && <div className="flex items-center gap-2 flex-shrink-0">{actions}</div>}
     </CardHeader>
-  )
-}
-
-function SortToggle<T extends string>({
-  value, options, onChange
-}: {
-  value: T
-  options: { value: T; label: string }[]
-  onChange: (v: T) => void
-}) {
-  return (
-    <div className="flex bg-secondary/60 rounded-md p-0.5 gap-0.5 border border-border/40">
-      {options.map(opt => (
-        <button
-          key={opt.value}
-          onClick={() => onChange(opt.value)}
-          aria-pressed={value === opt.value}
-          className={cn(
-            'px-2 py-0.5 text-[10px] rounded-sm cursor-pointer transition-colors whitespace-nowrap',
-            value === opt.value
-              ? 'bg-card text-foreground shadow-sm ring-1 ring-border/60'
-              : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
-          )}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
   )
 }
 
