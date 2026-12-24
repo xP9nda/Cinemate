@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { getTV, getSeason, getMovieBasic } from './tmdb'
-import type { LibraryEntry, ListItemMeta, MediaType, WatchStatus } from '../types'
+import { getTV, getRegularSeasons, getMovieBasic } from './tmdb'
+import { mapLimit } from './utils'
+import type { LibraryEntry, ListItemMeta, TMDbSeason, TMDbTV } from '../types'
 
 // List item ids encode an episode as "libId::epKey" (e.g. "tv:1396::1:3").
 // Library entries are never episode-encoded, so these are no-ops there.
@@ -13,48 +14,60 @@ export function parseEpisodeItem(id: string): { libId: string; episodeKey: strin
   return { libId: id.slice(0, idx), episodeKey: id.slice(idx + 2) }
 }
 
-// Run an async task over a list with a bounded number of workers, so a set
-// with dozens of shows doesn't fire dozens of TMDb requests at once.
-async function throttledForEach<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let cursor = 0
-  const worker = async () => {
-    while (true) {
-      const i = cursor++
-      if (i >= items.length) return
-      await fn(items[i])
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+/** Specials sit in season 0. Watching them never counts toward finishing a show. */
+export function isSpecial(episodeKey: string): boolean {
+  return episodeKey.startsWith('0:')
 }
 
-interface ShowRuntime {
+/** Average length of a show's regular episodes, or null when TMDb has none for these seasons. */
+export function averageRuntime(seasons: TMDbSeason[]): number | null {
+  const minutes = seasons
+    .filter((s) => s.season_number > 0)
+    .flatMap((s) => s.episodes.map((e) => e.runtime ?? 0))
+    .filter((m) => m > 0)
+  return minutes.length > 0 ? Math.round(minutes.reduce((a, b) => a + b, 0) / minutes.length) : null
+}
+
+export interface ShowRuntime {
   epRuntime: Map<string, number>  // "s:e" -> runtime in minutes
-  total: number                   // full show runtime (real seasons only, specials excluded)
-  fallback: number                // per-episode runtime used when an episode carries none
+  average: number                 // used for an episode TMDb has no runtime for
+  minutes: number                 // the whole show (real seasons only, specials excluded)
+  episodes: number
 }
 
-// Resolve a show's full runtime the same way the Detail page does: sum the
-// actual per-episode runtimes across the real seasons, falling back to the
-// stored/average episode runtime for any episode TMDb has no runtime for.
-async function fetchShowRuntime(tmdbId: number, libRuntime: number | null): Promise<ShowRuntime> {
-  const tv = await getTV(tmdbId)
-  const fallback = libRuntime ?? tv.episode_run_time?.find(r => r > 0) ?? 0
-  const seasonNums = (tv.seasons ?? []).filter(s => s.season_number > 0).map(s => s.season_number)
-  const seasons = await Promise.all(
-    // Bounded inside via the shared rate limiter; per-show season counts are small.
-    seasonNums.map(n => getSeason(tmdbId, n).catch(() => null))
-  )
+/**
+ * A show's full runtime and episode count: the actual per-episode runtimes across the
+ * real seasons, with the average for any episode TMDb has none for. `stored` is the
+ * average the library already holds. Without seasons (still loading, or they failed to)
+ * both totals are estimated from the show itself.
+ */
+export function showRuntime(tv: TMDbTV, seasons: TMDbSeason[], stored?: number | null): ShowRuntime {
+  const average = stored ?? averageRuntime(seasons) ?? tv.episode_run_time?.find((r) => r > 0) ?? 0
   const epRuntime = new Map<string, number>()
-  let total = 0
-  for (const season of seasons) {
-    if (!season) continue
-    for (const ep of season.episodes) {
-      const rt = ep.runtime && ep.runtime > 0 ? ep.runtime : fallback
-      epRuntime.set(`${ep.season_number}:${ep.episode_number}`, rt)
-      total += rt
-    }
+  let minutes = 0
+  for (const ep of seasons.flatMap((s) => s.episodes)) {
+    const rt = ep.runtime && ep.runtime > 0 ? ep.runtime : average
+    epRuntime.set(`${ep.season_number}:${ep.episode_number}`, rt)
+    minutes += rt
   }
-  return { epRuntime, total, fallback }
+  if (epRuntime.size > 0) return { epRuntime, average, minutes, episodes: epRuntime.size }
+  const episodes = tv.number_of_episodes ?? 0
+  return { epRuntime, average, minutes: episodes * average, episodes }
+}
+
+// The part of a show the user has watched. Capped at the show's own totals, since TMDb
+// can drop an episode that was already logged.
+export function watchedOf(
+  entry: Pick<LibraryEntry, 'tvProgress'> | undefined,
+  show: ShowRuntime,
+): { minutes: number; episodes: number } {
+  let minutes = 0, episodes = 0
+  for (const [key, p] of Object.entries(entry?.tvProgress ?? {})) {
+    if (!p.watchedAt || isSpecial(key)) continue
+    minutes += show.epRuntime.get(key) ?? show.average
+    episodes++
+  }
+  return { minutes: Math.min(show.minutes, minutes), episodes: Math.min(show.episodes, episodes) }
 }
 
 export interface MediaStats {
@@ -68,15 +81,11 @@ export interface MediaStats {
 }
 
 /**
- * Aggregate stats for a set of items - a list's items, or a slice of the
- * library. Type counts are derived synchronously from the library / list
- * metadata. Runtime needs each show's *total* episode count (so a full show
- * contributes its entire runtime, not just watched episodes), which only TMDb
- * knows - those details are fetched (and cached for 7 days) and the runtime
- * totals resolve once they arrive.
+ * Aggregate stats for a list's items. Library titles carry their own totals, kept up
+ * to date on every write. A title that isn't in the library (or predates those
+ * totals) has to be looked up on TMDb first, so `runtimeResolved` can lag behind.
  *
- * `itemMeta` is for items not in the library (standalone list items); pass it
- * omitted for library-only sets where every id resolves to a live entry.
+ * `itemMeta` is for items not in the library (standalone list items).
  */
 export function useMediaStats(
   itemIds: string[],
@@ -98,79 +107,31 @@ export function useMediaStats(
 
   useEffect(() => {
     let cancelled = false
-    setRuntime(r => ({ ...r, resolved: false }))
-
-    const run = async () => {
-      // Every referenced show needs its seasons fetched (for the real per-episode
-      // runtimes); standalone movies need a fetch only when no library runtime is
-      // on hand. The map value is the lib runtime to use as the episode fallback.
-      const showIds = new Map<number, number | null>()
-      const movieIds = new Set<number>()
-      for (const itemId of itemIds) {
-        if (isEpisodeItem(itemId)) {
-          const show = library[parseEpisodeItem(itemId).libId]
-          if (show) showIds.set(show.tmdbId, show.runtime ?? null)
-          continue
-        }
-        const lib = library[itemId]
-        const meta = itemMeta?.[itemId]
-        const mediaType = lib?.mediaType ?? meta?.mediaType
-        const tmdbId = lib?.tmdbId ?? meta?.tmdbId
-        if (tmdbId == null) continue
-        if (mediaType === 'movie') {
-          if (lib?.runtime == null) movieIds.add(tmdbId)
-        } else if (mediaType != null) {
-          showIds.set(tmdbId, lib?.runtime ?? null)
-        }
+    let total = 0, watched = 0
+    const unknown: StatsSubject[] = []
+    for (const itemId of itemIds) {
+      if (isEpisodeItem(itemId)) {
+        const { libId, episodeKey } = parseEpisodeItem(itemId)
+        const minutes = playMinutes(library[libId], episodeKey)
+        total += minutes
+        if (library[libId]?.tvProgress?.[episodeKey]?.watchedAt) watched += minutes
+        continue
       }
-
-      const showData = new Map<number, ShowRuntime>()
-      const movieRt = new Map<number, number>()
-      await Promise.all([
-        throttledForEach([...showIds.keys()], 3, async (id) => {
-          try { showData.set(id, await fetchShowRuntime(id, showIds.get(id) ?? null)) } catch { /* drop this show's runtime */ }
-        }),
-        throttledForEach([...movieIds], 4, async (id) => {
-          try { movieRt.set(id, (await getMovieBasic(id)).runtime ?? 0) } catch { /* drop */ }
-        }),
-      ])
-      if (cancelled) return
-
-      let total = 0, watched = 0
-      for (const itemId of itemIds) {
-        if (isEpisodeItem(itemId)) {
-          const { libId, episodeKey } = parseEpisodeItem(itemId)
-          const show = library[libId]
-          if (!show) continue
-          const data = showData.get(show.tmdbId)
-          const rt = data?.epRuntime.get(episodeKey) ?? data?.fallback ?? show.runtime ?? 0
-          total += rt
-          if (show.tvProgress?.[episodeKey]?.watchedAt) watched += rt
-          continue
-        }
-        const lib = library[itemId]
-        const meta = itemMeta?.[itemId]
-        const mediaType = lib?.mediaType ?? meta?.mediaType
-        const tmdbId = lib?.tmdbId ?? meta?.tmdbId
-        if (tmdbId == null) continue
-        if (mediaType === 'movie') {
-          const rt = lib?.runtime ?? movieRt.get(tmdbId) ?? 0
-          total += rt
-          if (lib?.status === 'watched') watched += rt
-        } else if (mediaType != null) {
-          const data = showData.get(tmdbId)
-          total += data?.total ?? 0
-          if (lib && data) {
-            for (const [key, p] of Object.entries(lib.tvProgress ?? {})) {
-              if (p.watchedAt) watched += data.epRuntime.get(key) ?? data.fallback
-            }
-          }
-        }
-      }
-      if (!cancelled) setRuntime({ total, watched, resolved: true })
+      const subject = library[itemId] ?? itemMeta?.[itemId]
+      const known = library[itemId]?.runtimeStats
+      if (known) {
+        total += known.total
+        watched += known.watched
+      } else if (subject) unknown.push(subject)
     }
+    setRuntime({ total, watched, resolved: unknown.length === 0 })
+    if (unknown.length === 0) return
 
-    run()
+    mapLimit(unknown, 4, async (subject) => {
+      const stats = cancelled ? null : await computeEntryStats(subject)
+      total += stats?.runtimeStats.total ?? 0
+      watched += stats?.runtimeStats.watched ?? 0
+    }).then(() => { if (!cancelled) setRuntime({ total, watched, resolved: true }) })
     return () => { cancelled = true }
   }, [itemIds, library, itemMeta])
 
@@ -183,43 +144,44 @@ export function useMediaStats(
   }
 }
 
+type StatsSubject = Pick<LibraryEntry, 'mediaType' | 'tmdbId'>
+  & Partial<Pick<LibraryEntry, 'status' | 'tvProgress' | 'runtime'>>
+
 export interface EntryStats {
-  runtime: { total: number; watched: number }   // minutes
-  episodes: { total: number; watched: number }   // counts (movies: { 0, 0 })
+  runtime: number                                     // the movie, or an average episode
+  runtimeStats: { total: number; watched: number }    // minutes
+  episodeStats: { total: number; watched: number }    // counts (movies: { 0, 0 })
 }
 
 /**
- * Compute a single entry's denormalised totals in one fetch. Runtime (minutes):
- * movies use the stored runtime (fetched once if missing); shows sum the real
- * per-episode runtimes (cached 7 days). Episodes: movies have none; shows count
- * the real-season episodes (specials excluded) against those watched. Called on the
- * write path (store.setLibraryEntry and the history-removal syncs) so the result is
- * stored alongside the entry - the library never recomputes this when it's viewed.
+ * Work out a title's runtime and its denormalised totals. Movies use the stored
+ * runtime (fetched once if missing); shows sum the real per-episode runtimes (cached
+ * 7 days) and count the real-season episodes against those watched, specials excluded.
+ * Called on the write path (saveEntry in the store) so the result is stored alongside
+ * the entry - the library never recomputes this when it's viewed. Null when TMDb can't
+ * be reached or has no runtime, so real totals are never replaced by zeros.
  */
-export async function computeEntryStats(entry: LibraryEntry): Promise<EntryStats> {
+export async function computeEntryStats(entry: StatsSubject): Promise<EntryStats | null> {
   try {
     if (entry.mediaType === 'movie') {
-      const total = entry.runtime ?? (await getMovieBasic(entry.tmdbId)).runtime ?? 0
-      return {
-        runtime: { total, watched: entry.status === 'watched' ? total : 0 },
-        episodes: { total: 0, watched: 0 },
+      const runtime = entry.runtime ?? (await getMovieBasic(entry.tmdbId)).runtime
+      return !runtime ? null : {
+        runtime,
+        runtimeStats: { total: runtime, watched: entry.status === 'watched' ? runtime : 0 },
+        episodeStats: { total: 0, watched: 0 },
       }
     }
-    const { epRuntime, total, fallback } = await fetchShowRuntime(entry.tmdbId, entry.runtime ?? null)
-    let watched = 0, watchedEps = 0
-    for (const [key, p] of Object.entries(entry.tvProgress ?? {})) {
-      if (p.watchedAt) { watched += epRuntime.get(key) ?? fallback; watchedEps++ }
-    }
-    const episodeTotal = epRuntime.size
+    const tv = await getTV(entry.tmdbId)
+    const show = showRuntime(tv, await getRegularSeasons(tv), entry.runtime)
+    if (show.minutes <= 0) return null
+    const watched = watchedOf({ tvProgress: entry.tvProgress ?? null }, show)
     return {
-      runtime: { total, watched },
-      // Clamp: watched specials (absent from epRuntime) could push the tally past
-      // the real episode count, and watched must never exceed total.
-      episodes: { total: episodeTotal, watched: Math.min(episodeTotal, watchedEps) },
+      runtime: show.average,
+      runtimeStats: { total: show.minutes, watched: watched.minutes },
+      episodeStats: { total: show.episodes, watched: watched.episodes },
     }
   } catch {
-    // Leave the entry untracked on a failed fetch rather than zeroing real totals.
-    return { runtime: { total: 0, watched: 0 }, episodes: { total: 0, watched: 0 } }
+    return null
   }
 }
 
@@ -237,6 +199,11 @@ export function isSeen(entry: Pick<LibraryEntry, 'status'>): boolean {
   return entry.status === 'watched' || entry.status === 'in_progress'
 }
 
+/** Mid-rewatch: started again and not yet finished a second time. */
+export function isRewatching(entry: LibraryEntry | undefined): boolean {
+  return entry?.rewatchStartedAt != null && entry.status === 'in_progress'
+}
+
 /**
  * Episodes of an entry carrying a watch marker.
  *
@@ -245,10 +212,15 @@ export function isSeen(entry: Pick<LibraryEntry, 'status'>): boolean {
  * the last play of an episode clears `watchedAt` but keeps the entry around for
  * its rating and note. Only a set `watchedAt` means watched, which is how the
  * Detail page and computeEntryStats have always read it.
+ *
+ * Specials are episodes too, so totals include them. Measure progress through a
+ * show ("5 of 10") with `regularOnly`, as its episode count leaves them out.
  */
-export function watchedEpisodeCount(entry: LibraryEntry): number {
+export function watchedEpisodeCount(entry: LibraryEntry | undefined, regularOnly = false): number {
   let n = 0
-  for (const p of Object.values(entry.tvProgress ?? {})) if (p.watchedAt) n++
+  for (const [key, p] of Object.entries(entry?.tvProgress ?? {})) {
+    if (p.watchedAt && !(regularOnly && isSpecial(key))) n++
+  }
   return n
 }
 
@@ -298,35 +270,31 @@ export function playMinutes(entry: LibraryEntry | undefined, episodeKey?: string
 }
 
 /**
- * Seed entry stats from data already on hand at import time (the movie/show detail
- * the importer just fetched) - an episode-count × average-runtime estimate, with no
- * per-season fetch so a bulk import doesn't fan out to TMDb. Interactive writes later
- * refine it to the exact per-episode sum via computeEntryStats. Returns null when there
- * isn't enough information to estimate (caller leaves the entry untracked).
+ * An entry's totals from what an import has at hand: fetching every season of every
+ * show would take a bulk import many minutes. A total the entry already has is kept;
+ * otherwise it is estimated as episodes x average runtime, until the next change to
+ * the entry makes it exact (computeEntryStats). Empty when there is too little to go on.
  */
-export function estimateEntryStats(args: {
-  mediaType: MediaType
-  status: WatchStatus
-  runtime: number | null            // movie runtime, or average episode runtime for shows
-  episodeCount?: number | null       // total episode count (shows)
-  watchedEpisodeCount?: number       // episodes carrying a watchedAt (shows)
-}): EntryStats | null {
-  const { mediaType, status, runtime } = args
-  if (runtime == null || runtime <= 0) return null
-  if (mediaType === 'movie') {
-    return {
-      runtime: { total: runtime, watched: status === 'watched' ? runtime : 0 },
-      episodes: { total: 0, watched: 0 },
+export function estimateEntryStats(
+  entry: LibraryEntry,
+  episodeCount: number,
+): Pick<LibraryEntry, 'runtimeStats' | 'episodeStats'> {
+  const runtime = entry.runtime ?? 0
+  if (entry.mediaType === 'movie') {
+    return runtime <= 0 ? {} : {
+      runtimeStats: { total: runtime, watched: entry.status === 'watched' ? runtime : 0 },
+      episodeStats: { total: 0, watched: 0 },
     }
   }
-  const episodeCount = args.episodeCount ?? null
-  if (episodeCount == null || episodeCount <= 0) return null
-  // Clamp: imported specials can push the watched-episode tally past the real
-  // episode count, and watched must never exceed total.
-  const watchedEps = Math.min(episodeCount, args.watchedEpisodeCount ?? 0)
+  const episodes = entry.episodeStats?.total || episodeCount
+  const total = entry.runtimeStats?.total || episodes * runtime
+  if (episodes <= 0 || total <= 0) return {}
+  const minutes = Object.entries(entry.tvProgress ?? {})
+    .reduce((sum, [key, p]) => p.watchedAt && !isSpecial(key) ? sum + (p.runtime ?? runtime) : sum, 0)
+  // Watched must never exceed the total, even when TMDb has since dropped episodes.
   return {
-    runtime: { total: episodeCount * runtime, watched: watchedEps * runtime },
-    episodes: { total: episodeCount, watched: watchedEps },
+    runtimeStats: { total, watched: Math.min(total, minutes) },
+    episodeStats: { total: episodes, watched: Math.min(episodes, watchedEpisodeCount(entry, true)) },
   }
 }
 

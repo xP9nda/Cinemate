@@ -25,7 +25,6 @@ export interface TMDbMovie {
   }
   videos?: { results: TMDbVideo[] }
   recommendations?: { results: TMDbMovieResult[] }
-  similar?: { results: TMDbMovieResult[] }
   status?: string
   tagline?: string
   budget?: number
@@ -73,7 +72,6 @@ export interface TMDbTV {
   }
   videos?: { results: TMDbVideo[] }
   recommendations?: { results: TMDbTVResult[] }
-  similar?: { results: TMDbTVResult[] }
   seasons: TMDbSeasonSummary[]
   status?: string
   tagline?: string
@@ -278,7 +276,6 @@ export interface LibraryEntry {
   review: string
   watchedDate: string | null           // ISO datetime
   addedDate: number                    // ms timestamp
-  listIds: string[]
   genreIds?: number[]
   tvProgress: Record<string, EpisodeProgress> | null  // key: "s:e" e.g. "1:3"
   seasonRatings: Record<number, number | null>         // key: season number
@@ -463,22 +460,4 @@ export interface AppSettings {
 export interface SidebarConfig {
   order: string[]   // nav item keys, in display order
   hidden: string[]  // nav item keys hidden from the sidebar
-}
-
-// Search / filter state
-export interface LibraryFilters {
-  mediaType: 'all' | MediaType
-  minRating: number
-  maxRating: number
-  minYear: number
-  maxYear: number
-  search: string
-  sort: 'title' | 'rating' | 'year' | 'addedDate' | 'watchedDate'
-  sortDir: 'asc' | 'desc'
-  view: 'grid' | 'list'
-}
-
-export interface SearchFilters {
-  type: 'all' | 'movie' | 'tv' | 'anime' | 'person'
-  page: number
 }

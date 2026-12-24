@@ -1,7 +1,8 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { differenceInYears, format, formatDistanceToNow, parseISO } from 'date-fns'
-import type { LibraryEntry, PaginationSettings } from '../types'
+import type { KeyboardEvent } from 'react'
+import type { LibraryEntry, PaginationSettings, RatingSystem, TimeFormat } from '../types'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -45,7 +46,27 @@ export function profileUrl(path: string | null | undefined, size: 'w45' | 'w185'
 }
 
 export function uid(): string {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
+  return crypto.randomUUID()
+}
+
+/** Run `fn` over `items` with at most `limit` in progress at once. Results keep the input order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
+/** A choice saved in localStorage, or the fallback when it is missing or no longer offered. */
+export function readChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  const v = localStorage.getItem(key) as T
+  return allowed.includes(v) ? v : fallback
 }
 
 export function fmtDate(dt: string | number | null | undefined, fmt = 'MMM d, yyyy'): string {
@@ -56,6 +77,11 @@ export function fmtDate(dt: string | number | null | undefined, fmt = 'MMM d, yy
   } catch {
     return ''
   }
+}
+
+/** date-fns pattern for a time of day, following the 12/24-hour setting. */
+export function timePattern(timeFormat: TimeFormat): string {
+  return timeFormat === '24h' ? 'HH:mm' : 'h:mm a'
 }
 
 export function fmtRelative(dt: string | number | null | undefined): string {
@@ -83,10 +109,27 @@ export function fmtRuntime(minutes: number | null | undefined): string {
   return `${h}h ${m}m`
 }
 
-export function fmtRating(r: number | null | undefined, system: '10star' | '5star' = '10star'): string {
+/** "1:3" -> "S1E3" */
+export function episodeLabel(episodeKey: string): string {
+  const [season, episode] = episodeKey.split(':')
+  return `S${season}E${episode}`
+}
+
+export function fmtRating(r: number | null | undefined, system: RatingSystem = '10star'): string {
   if (r == null) return 'N/A'
   if (system === '5star') return `${r}/5`
   return `${r}/10`
+}
+
+/** TMDb's community score (always out of 10) in the user's rating scale. */
+export function fmtScore(voteAverage: number, system: RatingSystem): string {
+  return system === '5star' ? `${(voteAverage / 2).toFixed(1)}/5` : `${voteAverage.toFixed(1)}/10`
+}
+
+/** Move a rating to the other scale: whole numbers out of 10, half stars out of 5. */
+export function convertRating(r: number, from: RatingSystem, to: RatingSystem): number {
+  if (from === to) return r
+  return to === '10star' ? Math.round(r * 2) : Math.round(r) / 2
 }
 
 // The single canonical rating for whatever a watch-history play / list row refers
@@ -101,6 +144,17 @@ export function effectiveRating(
   if (!entry) return null
   if (episodeKey) return entry.tvProgress?.[episodeKey]?.rating ?? null
   return entry.userRating ?? null
+}
+
+/** Tags are stored with single spaces, in lower case and without "," or ";", so "Cinema " and "cinema" are one tag. */
+export function normalizeTag(tag: string): string {
+  return tag.replace(/[,;]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** The tags with one more, unless it is blank or already there. */
+export function withTag(tags: string[], added: string): string[] {
+  const tag = normalizeTag(added)
+  return tag && !tags.includes(tag) ? [...tags, tag] : tags
 }
 
 /**
@@ -167,10 +221,49 @@ export function ratingDateProxy(entry: { watchedDate: string | null; addedDate: 
   return parseDateMs(entry.watchedDate) ?? entry.addedDate
 }
 
-export function nowLocalDT(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+/**
+ * A picked picture as a data URL of at most 256x256, so a 4 MB photo doesn't end up
+ * inside settings.json and every backup. WebP because it keeps transparency.
+ */
+export async function shrinkAvatar(file: File): Promise<string> {
+  const picture = await createImageBitmap(file)
+  const scale = Math.min(1, 256 / Math.max(picture.width, picture.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(picture.width * scale))
+  canvas.height = Math.max(1, Math.round(picture.height * scale))
+  canvas.getContext('2d')!.drawImage(picture, 0, 0, canvas.width, canvas.height)
+  picture.close()
+  return canvas.toDataURL('image/webp', 0.85)
+}
+
+/**
+ * Props that make an element act as a button where a real one can't be used, because
+ * it holds buttons of its own. Those keep their own clicks and keys.
+ */
+export function pressable(onPress: () => void) {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    onClick: onPress,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+      e.preventDefault()
+      onPress()
+    },
+  } as const
+}
+
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+
+/** The user's calendar day as "YYYY-MM-DD" (today by default). */
+export function dayKey(at: Date | number = Date.now()): string {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** Local "YYYY-MM-DDTHH:mm:ss" (now by default), the form plays and progress are stored in. */
+export function localDT(d: Date = new Date()): string {
+  return `${dayKey(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
 }
 
 export function statusLabel(status: string): string {
@@ -202,15 +295,12 @@ export function mediaLabel(type: string): string {
   return map[type] ?? type
 }
 
-export function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function debounce<T extends (...args: any[]) => any>(fn: T, ms: number): (...args: Parameters<T>) => void {
-  let timer: ReturnType<typeof setTimeout>
-  return (...args: Parameters<T>) => {
-    clearTimeout(timer)
-    timer = setTimeout(() => fn(...args), ms)
-  }
+/** Every TMDb movie and TV genre, by id. */
+export const GENRE_NAMES: Record<number, string> = {
+  28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime',
+  99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History',
+  27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi',
+  10770: 'TV Movie', 53: 'Thriller', 10752: 'War', 37: 'Western',
+  10759: 'Action & Adventure', 10762: 'Kids', 10763: 'News', 10764: 'Reality',
+  10765: 'Sci-Fi & Fantasy', 10766: 'Soap', 10767: 'Talk', 10768: 'War & Politics'
 }

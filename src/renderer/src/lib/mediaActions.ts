@@ -1,16 +1,17 @@
 import type {
-  AppSettings, CustomList, EpisodeProgress, LibraryEntry, ListItemMeta,
+  AppSettings, CustomList, EpisodeProgress, LibraryEntry,
   MediaType, TMDbSeason, WatchHistoryEntry, WatchStatus,
 } from '../types'
 import type { AppStore } from './store'
-import * as db from './db'
-import { getTV, getSeason } from './tmdb'
-import { uid, nowLocalDT } from './utils'
+import { getMovieBasic, getRegularSeasons, getTV, getTVBasic } from './tmdb'
+import { isEpisodeRewatch, latestEpisodePlays, latestPlayDate, playsOf } from './plays'
+import { entryLastWatchedAt, watchedEpisodeCount } from './mediaStats'
+import { dayKey, localDT, mapLimit, releaseYear, uid } from './utils'
 
 // A reference to a piece of media, plus enough metadata to mint a fresh library
 // entry when one doesn't exist yet. Callers pass whatever they have on hand (a
-// detail page has full TMDb data; a search card has the search result) so that
-// no action ever creates a metadata-poor entry.
+// detail page has full TMDb data; a search card has the search result; a library
+// entry is a target as it is) so that no action ever creates a metadata-poor entry.
 export interface MediaTarget {
   mediaType: MediaType
   tmdbId: number
@@ -28,15 +29,7 @@ export interface CatalogEpisode {
   airDate: string | null
 }
 
-// A list item to add/remove: a title ("movie:550") or an episode ("tv:1396::1:3").
-// `meta` is only used for a title that isn't in the library (stored on the list).
-export interface ListItemRef {
-  itemId: string
-  meta?: ListItemMeta
-}
-
 const idOf = (t: MediaTarget): string => `${t.mediaType}:${t.tmdbId}`
-const isEpisodeItem = (itemId: string): boolean => itemId.includes('::')
 
 /** Build a fresh library entry from TMDb-derived data. Shared by the store and the actions. */
 export function buildLibEntry(
@@ -61,9 +54,8 @@ export function buildLibEntry(
     status,
     userRating: null,
     review: '',
-    watchedDate: status === 'watched' ? new Date().toISOString() : null,
+    watchedDate: status === 'watched' ? localDT() : null,
     addedDate: Date.now(),
-    listIds: [],
     genreIds,
     tvProgress: null,
     seasonRatings: {},
@@ -71,60 +63,45 @@ export function buildLibEntry(
   }
 }
 
-/** Most recent play (ISO local datetime) for a title across all its plays, or null. */
-export function latestPlayDate(history: WatchHistoryEntry[], mediaId: string): string | null {
-  let best: WatchHistoryEntry | null = null
-  for (const h of history) {
-    if (h.mediaId !== mediaId) continue
-    if (!best || h.watchedAt > best.watchedAt) best = h
-  }
-  return best ? best.watchedAtDT : null
+export function catalogFromSeasons(seasons: TMDbSeason[]): CatalogEpisode[] {
+  return seasons.flatMap((s) => s.episodes.map((e) => ({
+    key: `${e.season_number}:${e.episode_number}`, airDate: e.air_date,
+  })))
+}
+
+/** The episodes that have aired by today. If TMDb has no dates for a show at all, that is every episode. */
+export function airedEpisodes(catalog: CatalogEpisode[]): CatalogEpisode[] {
+  const today = dayKey()
+  return catalog.some((e) => e.airDate)
+    ? catalog.filter((e) => e.airDate && e.airDate <= today)
+    : catalog
 }
 
 /**
- * Is logging this episode another watch of it rather than a first watch? True
- * when the episode still carries a watched marker, or when history already holds
- * a play of it. The history half is what covers a show mid-rewatch: startRewatch
- * nulls every watchedAt marker but keeps the plays, so the marker alone would
- * read a re-logged episode as a first watch. Used to seed the log modal's
- * Rewatch toggle - the user can still flip it.
+ * Anything the user wrote, rated or put in a list, beyond having watched it. A
+ * title without any can leave the library once its plays are gone. Being in a list
+ * itself doesn't count: a list keeps a title that isn't in the library. An episode
+ * in a list does, as it is shown from its show's entry.
  */
-export function isEpisodeRewatch(
+export function hasUserData(entry: LibraryEntry, lists: CustomList[]): boolean {
+  return entry.userRating != null || !!entry.review
+    || Object.values(entry.seasonRatings ?? {}).some((r) => r != null)
+    || Object.values(entry.tvProgress ?? {}).some((p) => p.rating != null || !!p.note)
+    || lists.some((l) => !l.rules?.enabled && l.itemIds.some((id) => id.startsWith(`${entry.id}::`)))
+}
+
+/** A show's progress with each watched marker set from its plays since `since`, keeping ratings and notes. */
+function progressFromPlays(
+  entry: LibraryEntry,
   history: WatchHistoryEntry[],
-  mediaId: string,
-  episodeKey: string,
-  tvProgress?: Record<string, EpisodeProgress> | null,
-): boolean {
-  if (tvProgress?.[episodeKey]?.watchedAt) return true
-  return history.some((h) => h.mediaId === mediaId && h.episodeKey === episodeKey)
-}
-
-function catalogFromSeasons(seasons: TMDbSeason[]): CatalogEpisode[] {
-  const eps: CatalogEpisode[] = []
-  for (const s of seasons) {
-    for (const e of s.episodes) {
-      eps.push({ key: `${e.season_number}:${e.episode_number}`, airDate: e.air_date })
-    }
+  since?: number,
+): Record<string, EpisodeProgress> {
+  const latest = latestEpisodePlays(history, entry.id, since)
+  const progress: Record<string, EpisodeProgress> = {}
+  for (const key of new Set([...Object.keys(entry.tvProgress ?? {}), ...latest.keys()])) {
+    progress[key] = { rating: null, note: '', ...entry.tvProgress?.[key], watchedAt: latest.get(key) ?? null }
   }
-  return eps
-}
-
-// Fetch many seasons with a concurrency cap so a 30-season show doesn't flood the
-// rate limiter. Mirrors Detail's loader so behaviour is identical when we fetch.
-async function fetchSeasonsThrottled(tvId: number, seasonNumbers: number[], limit: number): Promise<TMDbSeason[]> {
-  const results: TMDbSeason[] = new Array(seasonNumbers.length)
-  let cursor = 0
-  const worker = async (): Promise<void> => {
-    while (true) {
-      const i = cursor++
-      if (i >= seasonNumbers.length) return
-      results[i] = await getSeason(tvId, seasonNumbers[i])
-    }
-  }
-  const workers: Promise<void>[] = []
-  for (let i = 0; i < Math.min(limit, seasonNumbers.length); i++) workers.push(worker())
-  await Promise.all(workers)
-  return results
+  return progress
 }
 
 /**
@@ -146,17 +123,8 @@ export function deriveShowStatus(args: {
   settings: AppSettings
 }): WatchStatus {
   const { existingStatus, progress, episodeCatalog, settings } = args
-  const allKeys = episodeCatalog.map((e) => e.key)
-  const allWatched = allKeys.length > 0 && allKeys.every((k) => progress[k]?.watchedAt)
-
-  let caughtUp = false
-  if (!allWatched && settings.markCaughtUpAsWatched) {
-    const today = nowLocalDT().slice(0, 10)
-    const airedKeys = episodeCatalog.filter((e) => e.airDate && e.airDate <= today).map((e) => e.key)
-    caughtUp = airedKeys.length > 0 && airedKeys.every((k) => progress[k]?.watchedAt)
-  }
-
-  if (allWatched || caughtUp) return 'watched'
+  const needed = settings.markCaughtUpAsWatched ? airedEpisodes(episodeCatalog) : episodeCatalog
+  if (needed.length > 0 && needed.every((e) => progress[e.key]?.watchedAt)) return 'watched'
   if (existingStatus === 'watchlist') return settings.autoRemoveWatchlist ? 'in_progress' : 'watchlist'
   if (existingStatus === 'watched') return 'watched'
   return 'in_progress'
@@ -166,18 +134,15 @@ export function deriveShowStatus(args: {
  * Single source of truth for every user action on a piece of media: watchlist,
  * watched, dropped, episode logging, ratings, reviews and list membership.
  *
- * Constructed once by the store with its `get`/`set`. It owns the *flows* and
- * *status derivation*; it persists by calling the store's own low-level actions
- * (setLibraryEntry / addHistory / removeHistory / bulkRemoveHistory / setList),
- * which already centralise prevStatus stamping, overall-rating mirroring,
+ * Constructed once by the store with its `get`. It owns the *flows* and *status
+ * derivation*; it persists by calling the store's own low-level actions
+ * (setLibraryEntry / addHistory / bulkRemoveHistory / setList), which already
+ * centralise prevStatus stamping, keeping dates and markers in step with the plays,
  * auto-list recompute and post-removal status sync. Components never re-implement
  * any of this - they call the matching store action, which delegates here.
  */
 export class MediaActions {
-  constructor(
-    private get: () => AppStore,
-    private set: (fn: (s: AppStore) => Partial<AppStore>) => void,
-  ) {}
+  constructor(private get: () => AppStore) {}
 
   // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -192,24 +157,44 @@ export class MediaActions {
     )
   }
 
-  /** Every known episode of a show - fetched (cached) when a caller can't supply it. */
-  async episodeCatalogFor(target: MediaTarget): Promise<CatalogEpisode[]> {
+  /** Every known episode of a show, or none when TMDb can't be reached. */
+  private async episodeCatalogFor(tmdbId: number): Promise<CatalogEpisode[]> {
     try {
-      const tv = await getTV(target.tmdbId)
-      const realSeasons = tv.seasons.filter((s) => s.season_number > 0)
-      if (realSeasons.length === 0) return []
-      const seasons = await fetchSeasonsThrottled(target.tmdbId, realSeasons.map((s) => s.season_number), 4)
-      return catalogFromSeasons(seasons)
+      return catalogFromSeasons(await getRegularSeasons(await getTV(tmdbId)))
     } catch {
       return []
     }
+  }
+
+  /**
+   * Move a show to 'watched' once its episode list says it is complete or caught
+   * up. The list has to be fetched, so this runs after the change it follows is
+   * saved, and reads the entry only once the list is here: anything logged in the
+   * meantime counts, and is never overwritten.
+   */
+  private async settle(target: MediaTarget): Promise<void> {
+    const unsettled = (): LibraryEntry | undefined => {
+      const e = this.get().library[idOf(target)]
+      return e && e.mediaType !== 'movie' && (e.status === 'in_progress' || e.status === 'watchlist') ? e : undefined
+    }
+    if (!unsettled()) return
+    const episodeCatalog = await this.episodeCatalogFor(target.tmdbId)
+    const entry = unsettled()
+    if (!entry) return
+    const { settings, watchHistory } = this.get()
+    const status = deriveShowStatus({
+      existingStatus: entry.status, progress: entry.tvProgress ?? {}, episodeCatalog, settings,
+    })
+    if (status !== 'watched') return
+    const watchedDate = latestPlayDate(watchHistory, entry.id) ?? entry.watchedDate
+    await this.get().setLibraryEntry({ ...entry, status, watchedDate })
   }
 
   // ── status / watchlist / drop ────────────────────────────────────────────────
 
   async setStatus(target: MediaTarget, status: WatchStatus): Promise<void> {
     const base = this.ensureEntry(target, status)
-    const watchedDate = status === 'watched' ? (base.watchedDate ?? new Date().toISOString()) : base.watchedDate
+    const watchedDate = status === 'watched' ? (base.watchedDate ?? localDT()) : base.watchedDate
     await this.get().setLibraryEntry({ ...base, status, watchedDate })
   }
 
@@ -232,23 +217,22 @@ export class MediaActions {
 
   /**
    * Undo a drop: restore the status the entry's data implies (it was kept intact -
-   * a drop is just a status label). A show with watched-episode progress returns to
-   * in_progress; a title with plays but no progress to watched; anything else to the
-   * watchlist. We don't fabricate a 'watched' completion for a show from progress
-   * alone (that needs the TMDb catalogue), matching removeFromWatchlist. No-op unless
-   * the entry is currently dropped.
+   * a drop is just a status label). A show with watched-episode progress, or one
+   * dropped just after a rewatch began, returns to in_progress; a title with plays
+   * but no progress to watched; anything else to the watchlist. We don't fabricate a
+   * 'watched' completion for a show from progress alone (that needs the TMDb
+   * catalogue), matching removeFromWatchlist. No-op unless currently dropped.
    */
   async undrop(target: MediaTarget): Promise<void> {
-    const entry = this.get().library[idOf(target)]
-    if (!entry || entry.status !== 'dropped') return
-    const hasProgress = !!entry.tvProgress && Object.values(entry.tvProgress).some((p) => p.watchedAt)
-    const hasPlays = this.get().watchHistory.some((h) => h.mediaId === entry.id)
+    const { library, watchHistory } = this.get()
+    const entry = library[idOf(target)]
+    if (entry?.status !== 'dropped') return
     let status: WatchStatus
-    if (entry.mediaType !== 'movie' && hasProgress) status = 'in_progress'
-    else if (hasPlays) status = 'watched'
+    if (watchedEpisodeCount(entry) > 0 || entry.rewatchStartedAt != null) status = 'in_progress'
+    else if (playsOf(watchHistory, entry.id).length > 0) status = 'watched'
     else status = 'watchlist'
     const watchedDate = status === 'watched'
-      ? (entry.watchedDate ?? latestPlayDate(this.get().watchHistory, entry.id))
+      ? (entry.watchedDate ?? latestPlayDate(watchHistory, entry.id))
       : entry.watchedDate
     await this.get().setLibraryEntry({ ...entry, status, watchedDate })
   }
@@ -259,60 +243,50 @@ export class MediaActions {
    * Reconcile a movie's status after a play is logged (the LogEntryModal already
    * stored the history entry). Logging a play marks the movie watched; leaving the
    * watchlist honours the autoRemoveWatchlist setting. Never downgrades a status.
-   * Unifies Detail's and MediaCard's previously divergent post-log handlers.
    */
   async reconcileMovieLog(target: MediaTarget, histEntry: WatchHistoryEntry): Promise<void> {
-    const settings = this.get().settings
-    const entry = this.get().library[idOf(target)]
-    if (!entry) {
-      const built = this.ensureEntry(target, 'watched')
-      await this.get().setLibraryEntry({ ...built, status: 'watched', watchedDate: histEntry.watchedAtDT })
-      return
-    }
-    if (entry.status === 'watchlist') {
-      if (!settings.autoRemoveWatchlist) return
-      await this.get().setLibraryEntry({ ...entry, status: 'watched', watchedDate: histEntry.watchedAtDT })
-      return
-    }
-    if (entry.status !== 'watched') {
-      await this.get().setLibraryEntry({ ...entry, status: 'watched', watchedDate: histEntry.watchedAtDT })
-    }
+    const { library, settings, watchHistory } = this.get()
+    const entry = library[idOf(target)] ?? this.ensureEntry(target, 'in_progress')
+    if (entry.status === 'watched') return
+    if (entry.status === 'watchlist' && !settings.autoRemoveWatchlist) return
+    const watchedDate = latestPlayDate(watchHistory, entry.id) ?? histEntry.watchedAtDT
+    await this.get().setLibraryEntry({ ...entry, status: 'watched', watchedDate })
   }
 
   // ── episodes ─────────────────────────────────────────────────────────────────
 
   /**
    * Apply an episode watch (the modal already added the play): set the episode's
-   * watchedAt/note in tvProgress and recompute the show's status via
-   * deriveShowStatus. Pass `episodeCatalog` when the caller already has the season
-   * data (Detail) to avoid a refetch; otherwise it's fetched so completion is
-   * detected everywhere (e.g. the Continue Watching card).
+   * watched marker in tvProgress and recompute the show's status. Pass
+   * `episodeCatalog` when the caller already has the season data (Detail);
+   * otherwise the watch is saved at once and completion is checked right after, so
+   * logging never waits on TMDb (e.g. from the Continue Watching card).
    */
   async logEpisode(target: MediaTarget, histEntry: WatchHistoryEntry, episodeCatalog?: CatalogEpisode[]): Promise<void> {
     const key = histEntry.episodeKey
     if (!key) return
-    const settings = this.get().settings
-    const existing = this.get().library[idOf(target)]
-    const base = existing ?? this.ensureEntry(target, 'in_progress')
-    const progress: Record<string, EpisodeProgress> = { ...(existing?.tvProgress ?? {}) }
-    progress[key] = {
-      ...progress[key],   // keep a stored per-episode runtime (and any future fields)
-      watchedAt: histEntry.watchedAtDT,
-      rating: progress[key]?.rating ?? null,
-      note: histEntry.note,
+    const { settings, watchHistory } = this.get()
+    const base = this.ensureEntry(target, 'in_progress')
+    const prev = base.tvProgress?.[key]
+    const progress: Record<string, EpisodeProgress> = {
+      ...base.tvProgress,
+      [key]: {
+        ...prev,   // keep a stored per-episode runtime (and any future fields)
+        // The play just logged can be older than one already there.
+        watchedAt: latestEpisodePlays(watchHistory, base.id, base.rewatchStartedAt).get(key) ?? histEntry.watchedAtDT,
+        rating: prev?.rating ?? null,
+        note: histEntry.note || prev?.note || '',
+      },
     }
-    const catalog = episodeCatalog ?? await this.episodeCatalogFor(target)
     const status = deriveShowStatus({
-      existingStatus: existing?.status ?? 'in_progress',
-      progress,
-      episodeCatalog: catalog,
-      settings,
+      existingStatus: base.status, progress, episodeCatalog: episodeCatalog ?? [], settings,
     })
     // When the show is (or stays) watched, pin watchedDate to the most recent play.
     const watchedDate = status === 'watched'
-      ? (latestPlayDate(this.get().watchHistory, idOf(target)) ?? base.watchedDate)
+      ? (latestPlayDate(watchHistory, base.id) ?? base.watchedDate)
       : base.watchedDate
     await this.get().setLibraryEntry({ ...base, status, watchedDate, tvProgress: progress })
+    if (!episodeCatalog) void this.settle(target)
   }
 
   /**
@@ -323,31 +297,12 @@ export class MediaActions {
    * this when it resolves a next-up episode that hasn't aired yet: with
    * markCaughtUpAsWatched on, a show whose every aired episode is watched flips
    * to 'watched' (and so drops out of Continue Watching / In Progress); with the
-   * setting off it's a no-op. deriveShowStatus stays the arbiter, so a show with
-   * earlier unwatched aired episodes (skipped, not actually caught up) is left
-   * in_progress. Only writes when the status actually changes.
+   * setting off it's a no-op.
    */
   async reconcileCaughtUp(target: MediaTarget): Promise<void> {
-    const settings = this.get().settings
-    if (!settings.markCaughtUpAsWatched) return
-    const existing = this.get().library[idOf(target)]
-    if (!existing || existing.mediaType === 'movie' || existing.status !== 'in_progress') return
-    const catalog = await this.episodeCatalogFor(target)
-    // Re-read after the fetch: a concurrent write (e.g. logging the next episode)
-    // may have changed tvProgress/status while we awaited the catalogue, and
-    // writing the pre-fetch snapshot would revert it. Bail unless it's still an
-    // in_progress show, and derive from the fresh progress.
-    const entry = this.get().library[idOf(target)]
-    if (!entry || entry.mediaType === 'movie' || entry.status !== 'in_progress') return
-    const status = deriveShowStatus({
-      existingStatus: entry.status,
-      progress: entry.tvProgress ?? {},
-      episodeCatalog: catalog,
-      settings,
-    })
-    if (status !== 'watched') return
-    const watchedDate = latestPlayDate(this.get().watchHistory, entry.id) ?? entry.watchedDate
-    await this.get().setLibraryEntry({ ...entry, status, watchedDate })
+    const { library, settings } = this.get()
+    if (!settings.markCaughtUpAsWatched || library[idOf(target)]?.status !== 'in_progress') return
+    await this.settle(target)
   }
 
   /**
@@ -356,73 +311,52 @@ export class MediaActions {
    * caught up (or finished normally) would otherwise stay buried in Watched when
    * a new episode airs, never resurfacing in Continue Watching - this scan, run
    * best-effort on launch, brings it back. Gated on markCaughtUpAsWatched so it
-   * only applies to users who opted into the caught-up-as-watched model (and so
-   * never demotes a deliberately-watched show for someone who didn't).
+   * only applies to users who opted into the caught-up-as-watched model.
+   *
+   * Only episodes newer than the user's last watch count: one they skipped years
+   * ago (common in imported shows) is no reason to call a finished show unfinished.
    *
    * Cost is kept down with a cheap per-show pre-filter: getTV's season summaries
    * give a catalogue episode count without fetching any season, and a show whose
    * catalogue isn't larger than the user's watched count can't have a new aired
-   * episode, so its per-season fetch is skipped entirely. Only still-growing
-   * shows pay for the full catalogue read. deriveShowStatus can't drive this -
-   * it deliberately never demotes a watched show - so the aired-but-unwatched
-   * check lives here.
+   * episode, so its per-season fetch is skipped entirely.
    */
   async reconcileAiredSinceWatched(): Promise<void> {
-    const settings = this.get().settings
+    const { library, settings } = this.get()
     if (!settings.markCaughtUpAsWatched || !settings.apiKey) return
-    const today = nowLocalDT().slice(0, 10)
-    const candidates = Object.values(this.get().library).filter(
-      (e) => e.status === 'watched'
-        && (e.mediaType === 'tv' || e.mediaType === 'anime')
-        && !!e.tvProgress && Object.values(e.tvProgress).some((p) => p.watchedAt),
+    const candidates = Object.values(library).filter(
+      (e) => e.status === 'watched' && e.mediaType !== 'movie' && watchedEpisodeCount(e, true) > 0,
     )
-    if (candidates.length === 0) return
-
-    const revive = async (entry: LibraryEntry): Promise<void> => {
+    await mapLimit(candidates, 4, async ({ id, tmdbId }) => {
       try {
-        const tv = await getTV(entry.tmdbId)
-        const realSeasons = tv.seasons.filter((s) => s.season_number > 0)
-        const catalogTotal = realSeasons.reduce((n, s) => n + s.episode_count, 0)
-        // Count real-season episodes only (drop "0:*" specials) so this lines up
-        // with catalogTotal - otherwise watched specials inflate the count and a
-        // show with a genuinely aired-but-unwatched real episode gets skipped.
-        const watchedCount = Object.entries(entry.tvProgress ?? {})
-          .filter(([key, p]) => p.watchedAt && Number(key.split(':')[0]) > 0).length
-        // Catalogue counts include unaired episodes, so this only ever over-fetches
-        // for still-airing shows - it never skips one that has a newly-aired episode.
-        if (catalogTotal <= watchedCount) return
-        const seasons = await fetchSeasonsThrottled(entry.tmdbId, realSeasons.map((s) => s.season_number), 4)
-        const hasAiredUnwatched = catalogFromSeasons(seasons).some(
-          (ep) => ep.airDate && ep.airDate <= today && !entry.tvProgress?.[ep.key]?.watchedAt,
+        const tv = await getTV(tmdbId)
+        const total = (tv.seasons ?? []).reduce((n, s) => n + (s.season_number > 0 ? s.episode_count : 0), 0)
+        if (total <= watchedEpisodeCount(this.get().library[id], true)) return
+        const catalog = catalogFromSeasons(await getRegularSeasons(tv))
+        // Read the entry only now: a write may have landed (or removed it) while we fetched.
+        const entry = this.get().library[id]
+        if (entry?.status !== 'watched') return
+        // A week's margin, because our copy of the episode list can be that old:
+        // an episode it was missing aired before the watch that seemed to finish it.
+        const since = dayKey(entryLastWatchedAt(entry) - 7 * 24 * 60 * 60 * 1000)
+        const hasNew = airedEpisodes(catalog).some(
+          (ep) => ep.airDate && ep.airDate >= since && !entry.tvProgress?.[ep.key]?.watchedAt,
         )
-        if (!hasAiredUnwatched) return
-        // Re-read: a write may have landed (or removed the entry) while we fetched.
-        const cur = this.get().library[entry.id]
-        if (!cur || cur.status !== 'watched') return
         // Clear any rewatch boundary: a watched show only carries one from a
-        // *completed* rewatch, and reviving it for freshly-aired content starts a
-        // normal in_progress run, not a rewatch - leaving it set would wrongly
-        // surface the show in the Rewatching tab (isRewatching = boundary set &&
-        // in_progress).
-        await this.get().setLibraryEntry({ ...cur, status: 'in_progress', rewatchStartedAt: undefined })
+        // *completed* rewatch, and this starts a normal run, not another rewatch.
+        if (hasNew) await this.get().setLibraryEntry({ ...entry, status: 'in_progress', rewatchStartedAt: undefined })
       } catch { /* best-effort: a failed fetch just leaves the show watched */ }
-    }
-
-    // Concurrency-limited so a large watched library doesn't flood the rate limiter.
-    let cursor = 0
-    const worker = async (): Promise<void> => {
-      while (cursor < candidates.length) await revive(candidates[cursor++])
-    }
-    await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, () => worker()))
+    })
   }
 
   /** Log another play of an already-watched episode at the current time (always a rewatch). */
   async replayEpisode(target: MediaTarget, epKey: string, epTitle: string): Promise<void> {
+    const now = new Date()
     await this.get().addHistory({
       id: `hist:${uid()}`,
       mediaId: idOf(target),
-      watchedAt: Date.now(),
-      watchedAtDT: nowLocalDT(),
+      watchedAt: now.getTime(),
+      watchedAtDT: localDT(now),
       note: '',
       episodeKey: epKey,
       episodeTitle: epTitle,
@@ -432,123 +366,158 @@ export class MediaActions {
 
   /** Remove every play of an episode; the store's removal sync updates tvProgress + status. */
   async removeEpisodePlays(target: MediaTarget, epKey: string): Promise<void> {
-    const id = idOf(target)
-    const plays = this.get().watchHistory.filter((h) => h.mediaId === id && h.episodeKey === epKey)
-    if (plays.length > 0) await this.get().bulkRemoveHistory(plays.map((h) => h.id))
+    const plays = playsOf(this.get().watchHistory, `${idOf(target)}::${epKey}`)
+    await this.get().bulkRemoveHistory(plays.map((h) => h.id))
   }
 
   /**
-   * Mark every episode of a show watched right now. Detail passes its already
-   * loaded seasons; other callers omit them and the catalogue is fetched. Single
-   * implementation behind both the detail page and the library card.
+   * Log every episode that has aired as watched right now, and return how many
+   * that was. Detail passes its already loaded seasons; other callers omit them and
+   * they are fetched. Single implementation behind both the detail page and the
+   * library card.
    */
-  async logAllEpisodes(target: MediaTarget, seasons?: TMDbSeason[]): Promise<void> {
-    let allSeasons = seasons
-    if (!allSeasons) {
-      const tv = await getTV(target.tmdbId)
-      const realSeasons = tv.seasons.filter((s) => s.season_number > 0)
-      allSeasons = await fetchSeasonsThrottled(target.tmdbId, realSeasons.map((s) => s.season_number), 4)
+  async logAllEpisodes(target: MediaTarget, seasons?: TMDbSeason[]): Promise<number> {
+    const all = seasons ?? await getRegularSeasons(await getTV(target.tmdbId))
+    const catalog = catalogFromSeasons(all)
+    const aired = new Set(airedEpisodes(catalog).map((e) => e.key))
+    if (aired.size === 0) return 0
+
+    const { settings, watchHistory } = this.get()
+    const base = this.ensureEntry(target, 'in_progress')
+    const now = new Date()
+    const watchedAtDT = localDT(now)
+    const progress: Record<string, EpisodeProgress> = { ...base.tvProgress }
+    const plays: WatchHistoryEntry[] = []
+    for (const ep of all.flatMap((s) => s.episodes)) {
+      const key = `${ep.season_number}:${ep.episode_number}`
+      if (!aired.has(key)) continue
+      plays.push({
+        id: `hist:${uid()}`,
+        mediaId: base.id,
+        watchedAt: now.getTime(),
+        watchedAtDT,
+        note: '',
+        episodeKey: key,
+        episodeTitle: `S${ep.season_number}E${ep.episode_number}: ${ep.name}`,
+        isRewatch: isEpisodeRewatch(watchHistory, base.id, key, base.tvProgress) || undefined,
+      })
+      progress[key] = { ...(progress[key] ?? { rating: null, note: '' }), watchedAt: watchedAtDT }
     }
-    const id = idOf(target)
-    const existing = this.get().library[id]
-    const base = existing ?? this.ensureEntry(target, 'watched')
-    const now = Date.now()
-    const nowDT = nowLocalDT()
-    const progress: Record<string, EpisodeProgress> = { ...(existing?.tvProgress ?? {}) }
-    for (const season of allSeasons) {
-      for (const ep of season.episodes) {
-        const key = `${ep.season_number}:${ep.episode_number}`
-        progress[key] = { ...progress[key], watchedAt: nowDT, rating: progress[key]?.rating ?? null, note: progress[key]?.note ?? '' }
-        await this.get().addHistory({
-          id: `hist:${uid()}`,
-          mediaId: id,
-          watchedAt: now,
-          watchedAtDT: nowDT,
-          note: '',
-          episodeKey: key,
-          episodeTitle: `S${ep.season_number}E${ep.episode_number}: ${ep.name}`,
-        })
-      }
-    }
-    await this.get().setLibraryEntry({ ...base, status: 'watched', watchedDate: nowDT, tvProgress: progress })
+    const status = deriveShowStatus({ existingStatus: base.status, progress, episodeCatalog: catalog, settings })
+    await this.get().setLibraryEntry({
+      ...base, status, tvProgress: progress, watchedDate: status === 'watched' ? watchedAtDT : base.watchedDate,
+    })
+    await this.get().addHistory(plays)
+    return plays.length
   }
 
   /**
-   * Start rewatching a show: clear every episode's watched marker and set the
-   * show back to in_progress, so it returns to Up Next from S1E1. Episode and
-   * season ratings, per-episode notes, the overall rating/review and the entire
-   * watch history (every logged play) are kept - a rewatch builds on the record
-   * rather than erasing it. The denormalised progress stats recompute to "0
-   * watched" on this write; the all-time totals (time invested, rewatch count)
-   * are read from the untouched watch history. No-op for movies (no episode
-   * progress - rewatching a movie is just logging another play).
+   * Start rewatching a show: every watched marker is cleared and the show returns to
+   * Up Next. Episode and season ratings, per-episode notes, the overall rating/review
+   * and the entire watch history are kept - a rewatch builds on the record rather
+   * than erasing it. No-op for movies (no episode progress - rewatching a movie is
+   * just logging another play).
    */
   async startRewatch(target: MediaTarget): Promise<void> {
-    const entry = this.get().library[idOf(target)]
+    const { library, watchHistory } = this.get()
+    const entry = library[idOf(target)]
     if (!entry || entry.mediaType === 'movie') return
-    const progress: Record<string, EpisodeProgress> = {}
-    for (const [key, p] of Object.entries(entry.tvProgress ?? {})) {
-      progress[key] = { ...p, watchedAt: null }
-    }
-    // Stamp the rewatch boundary so the prior run's plays (kept in history for
-    // all-time totals) no longer count as current progress - removing a freshly
-    // logged rewatch play then can't fall back onto an older, pre-rewatch play.
-    await this.get().setLibraryEntry({
-      ...entry, status: 'in_progress', tvProgress: progress, rewatchStartedAt: Date.now(),
-    })
+    // The boundary keeps the prior run's plays (kept in history for all-time totals)
+    // out of current progress - removing a freshly logged rewatch play then can't
+    // fall back onto an older, pre-rewatch play.
+    const rewatchStartedAt = Date.now()
+    const tvProgress = progressFromPlays(entry, watchHistory, rewatchStartedAt)
+    await this.get().setLibraryEntry({ ...entry, status: 'in_progress', tvProgress, rewatchStartedAt })
   }
 
   /**
    * Undo an in-progress rewatch: clear the rewatch boundary and restore every
-   * episode's watched marker from its most recent play in history, returning the
-   * show to the state it was in before startRewatch nulled the markers. Status is
-   * re-derived, so a show whose episodes are all (re)watched lands back on 'watched'.
-   * Ratings, notes and the watch history are untouched. No-op for an entry that
-   * isn't mid-rewatch (no rewatchStartedAt).
+   * episode's watched marker from its most recent play of any run. Status is
+   * re-derived, so a show whose episodes are all watched lands back on 'watched' and
+   * one that was only partly watched stays in_progress. Ratings, notes and the watch
+   * history are untouched. No-op for an entry that isn't mid-rewatch.
    */
   async undoRewatch(target: MediaTarget): Promise<void> {
-    const entry = this.get().library[idOf(target)]
-    if (!entry || entry.rewatchStartedAt == null) return
-    // Latest play per episode across all runs - what each marker should point at.
-    const latestDT: Record<string, string> = {}
-    const latestMs: Record<string, number> = {}
-    for (const h of this.get().watchHistory) {
-      if (h.mediaId !== entry.id || !h.episodeKey) continue
-      if (!(h.episodeKey in latestMs) || h.watchedAt > latestMs[h.episodeKey]) {
-        latestMs[h.episodeKey] = h.watchedAt
-        latestDT[h.episodeKey] = h.watchedAtDT
-      }
-    }
-    const progress: Record<string, EpisodeProgress> = {}
-    for (const [key, p] of Object.entries(entry.tvProgress ?? {})) {
-      progress[key] = { ...p, watchedAt: latestDT[key] ?? p.watchedAt }
-    }
-    // Derive from the restored progress rather than forcing 'watched': a show that
-    // was only partially watched before the rewatch comes back as in_progress.
-    const catalog = await this.episodeCatalogFor(target)
+    const episodeCatalog = await this.episodeCatalogFor(target.tmdbId)
+    const { library, settings, watchHistory } = this.get()
+    const entry = library[idOf(target)]
+    if (entry?.rewatchStartedAt == null) return
+    const tvProgress = progressFromPlays(entry, watchHistory)
     const status = deriveShowStatus({
-      existingStatus: entry.status,
-      progress,
-      episodeCatalog: catalog,
-      settings: this.get().settings,
+      existingStatus: entry.status, progress: tvProgress, episodeCatalog, settings,
     })
     const watchedDate = status === 'watched'
-      ? (latestPlayDate(this.get().watchHistory, entry.id) ?? entry.watchedDate)
+      ? (latestPlayDate(watchHistory, entry.id) ?? entry.watchedDate)
       : entry.watchedDate
-    await this.get().setLibraryEntry({
-      ...entry, status, watchedDate, tvProgress: progress, rewatchStartedAt: undefined,
+    await this.get().setLibraryEntry({ ...entry, status, watchedDate, tvProgress, rewatchStartedAt: undefined })
+  }
+
+  /**
+   * Create the library entries missing for titles that only have plays, so the log
+   * never shows a raw "movie:550". Best-effort: a title TMDb can't return now is
+   * tried again on the next start.
+   */
+  async repairOrphans(): Promise<void> {
+    const { library, settings, watchHistory } = this.get()
+    if (!settings.apiKey) return
+    const orphans = new Set(watchHistory.map((h) => h.mediaId).filter((id) => !library[id]))
+    await mapLimit([...orphans], 4, async (id) => {
+      const [mediaType, rawId] = id.split(':')
+      const tmdbId = Number(rawId)
+      if (!tmdbId) return
+      let entry: LibraryEntry
+      try {
+        if (mediaType === 'movie') {
+          const m = await getMovieBasic(tmdbId)
+          entry = buildLibEntry(
+            tmdbId, mediaType, m.title, m.poster_path, m.backdrop_path, releaseYear(m.release_date),
+            'watched', m.genres.map((g) => g.id), m.runtime,
+          )
+        } else if (mediaType === 'tv' || mediaType === 'anime') {
+          const tv = await getTVBasic(tmdbId)
+          entry = buildLibEntry(
+            tmdbId, mediaType, tv.name, tv.poster_path, tv.backdrop_path, releaseYear(tv.first_air_date),
+            'watched', tv.genres.map((g) => g.id), tv.episode_run_time?.find((r) => r > 0),
+          )
+        } else return
+      } catch { return }
+
+      // Look again: logging the play may have made an entry while we fetched, and
+      // that one knows more than this one does.
+      const now = this.get()
+      const plays = playsOf(now.watchHistory, id)
+      if (now.library[id] || plays.length === 0) return
+      entry.watchedDate = latestPlayDate(now.watchHistory, id)
+      if (plays.some((h) => h.episodeKey)) {
+        entry.tvProgress = progressFromPlays(entry, now.watchHistory)
+        entry.status = 'in_progress'
+      }
+      // A title rated before it existed in the library kept that rating only on the
+      // play (legacy data: plays no longer carry ratings). Recover it as the title's
+      // overall rating so creating the entry doesn't silently drop it.
+      const rated = plays.find((h) => !h.episodeKey && (h as { rating?: number | null }).rating != null)
+      if (rated) {
+        entry.userRating = (rated as { rating?: number | null }).rating ?? null
+        entry.userRatingAt = rated.watchedAt
+      }
+      await now.setLibraryEntry(entry)
+      await this.settle(entry)
     })
   }
 
   // ── ratings / review ─────────────────────────────────────────────────────────
+  // Every one of these leaves an unchanged value alone: saving a play's date or
+  // note passes the current rating along, and must not move the date it was rated.
 
   async setOverallRating(target: MediaTarget, value: number | null): Promise<void> {
     const entry = this.ensureEntry(target, 'watchlist')
+    if (entry.userRating === value) return
     await this.get().setLibraryEntry({ ...entry, userRating: value, userRatingAt: value != null ? Date.now() : null })
   }
 
   async setReview(target: MediaTarget, review: string): Promise<void> {
     const entry = this.ensureEntry(target, 'watchlist')
+    if (entry.review === review) return
     await this.get().setLibraryEntry({ ...entry, review })
   }
 
@@ -556,10 +525,6 @@ export class MediaActions {
     const entry = this.get().library[idOf(target)]
     if (!entry) return
     const prev = entry.tvProgress?.[epKey] ?? { watchedAt: null, rating: null, note: '' }
-    // Don't restamp ratedAt when the rating is unchanged: editing a play's date /
-    // note or logging an episode rewatch (both route here via setLogRating with the
-    // episode's current rating) must not move the episode's rating time. Mirrors the
-    // movie guard in setLogRating / setOverallRating.
     if ((prev.rating ?? null) === value) return
     await this.get().setLibraryEntry({
       ...entry,
@@ -577,25 +542,16 @@ export class MediaActions {
    * via the caller's reconcile (reconcileMovieLog / logEpisode) before this runs,
    * so we deliberately do NOT ensureEntry here: doing so would fabricate a
    * metadata-poor entry from the bare {mediaType, tmdbId} log target (blank title,
-   * no poster) which repairOrphanedHistory would then skip, leaving permanent junk.
-   * For an orphan play with no entry there is simply nothing to rate; repair
-   * recreates the entry with real metadata.
+   * no poster) which repairOrphans would then skip, leaving permanent junk.
    */
   async setLogRating(target: MediaTarget, episodeKey: string | undefined, value: number | null): Promise<void> {
-    if (episodeKey) {
-      await this.setEpisodeRating(target, episodeKey, value)
-      return
-    }
-    const entry = this.get().library[idOf(target)]
-    if (!entry || entry.userRating === value) return
-    await this.get().setLibraryEntry({ ...entry, userRating: value, userRatingAt: value != null ? Date.now() : null })
+    if (episodeKey) await this.setEpisodeRating(target, episodeKey, value)
+    else if (this.get().library[idOf(target)]) await this.setOverallRating(target, value)
   }
 
   async setSeasonRating(target: MediaTarget, seasonNumber: number, value: number | null): Promise<void> {
     const entry = this.get().library[idOf(target)]
-    if (!entry) return
-    // Don't restamp seasonRatedAt when the rating is unchanged (mirrors setEpisodeRating).
-    if ((entry.seasonRatings?.[seasonNumber] ?? null) === value) return
+    if (!entry || (entry.seasonRatings?.[seasonNumber] ?? null) === value) return
     await this.get().setLibraryEntry({
       ...entry,
       seasonRatings: { ...entry.seasonRatings, [seasonNumber]: value },
@@ -604,95 +560,46 @@ export class MediaActions {
   }
 
   // ── lists ──────────────────────────────────────────────────────────────────
-  // Manual-list membership has two mirrors that must stay in lockstep:
-  // CustomList.itemIds (the source of truth for display) and LibraryEntry.listIds
-  // (used by removal logic to know an entry is "in a list"). Episodes and
-  // not-in-library titles live only in itemIds / itemMeta. Every add/remove path
-  // funnels through these four methods so the mirrors never drift.
+  // CustomList.itemIds is the only record of what a manual list holds. A title that
+  // isn't in the library also keeps its name and poster in itemMeta.
 
-  async toggleListItem(list: CustomList, item: ListItemRef): Promise<'added' | 'removed'> {
-    const inList = list.itemIds.includes(item.itemId)
-    const entry = isEpisodeItem(item.itemId) ? undefined : this.get().library[item.itemId]
-
-    if (entry) {
-      const listIds = inList
-        ? entry.listIds.filter((id) => id !== list.id)
-        : [...entry.listIds, list.id]
-      await this.get().setLibraryEntry({ ...entry, listIds })
-      const itemIds = inList
-        ? list.itemIds.filter((id) => id !== item.itemId)
-        : [...list.itemIds, item.itemId]
-      await this.get().setList({ ...list, itemIds })
-    } else {
-      const nextMeta = { ...(list.itemMeta ?? {}) }
-      let itemIds: string[]
-      if (inList) {
-        itemIds = list.itemIds.filter((id) => id !== item.itemId)
-        delete nextMeta[item.itemId]
-      } else {
-        itemIds = [...list.itemIds, item.itemId]
-        if (item.meta) nextMeta[item.itemId] = item.meta
-      }
-      await this.get().setList({ ...list, itemIds, itemMeta: nextMeta })
+  /** Add or remove a title ("movie:550") or an episode ("tv:1396::1:3"). A title brings its `target`. */
+  async toggleListItem(list: CustomList, itemId: string, target?: MediaTarget): Promise<'added' | 'removed'> {
+    const { [itemId]: _, ...itemMeta } = list.itemMeta ?? {}
+    if (list.itemIds.includes(itemId)) {
+      await this.get().setList({ ...list, itemIds: list.itemIds.filter((id) => id !== itemId), itemMeta })
+      return 'removed'
     }
-    return inList ? 'removed' : 'added'
+    if (target && !this.get().library[itemId]) {
+      itemMeta[itemId] = {
+        mediaType: target.mediaType, tmdbId: target.tmdbId, title: target.title ?? '',
+        posterPath: target.posterPath ?? null, releaseYear: target.releaseYear ?? null, addedAt: Date.now(),
+      }
+    }
+    await this.get().setList({ ...list, itemIds: [...list.itemIds, itemId], itemMeta })
+    return 'added'
   }
 
-  async createListWith(name: string, item: ListItemRef): Promise<CustomList> {
-    const entry = isEpisodeItem(item.itemId) ? undefined : this.get().library[item.itemId]
+  async createListWith(name: string, itemId: string, target?: MediaTarget): Promise<CustomList> {
     const list: CustomList = {
-      id: `list:${uid()}`,
-      name: name.trim(),
-      description: '',
-      createdAt: Date.now(),
-      itemIds: [item.itemId],
-      ...(!entry && item.meta ? { itemMeta: { [item.itemId]: item.meta } } : {}),
+      id: `list:${uid()}`, name: name.trim(), description: '', createdAt: Date.now(), itemIds: [],
     }
-    await this.get().setList(list)
-    if (entry) {
-      await this.get().setLibraryEntry({ ...entry, listIds: [...entry.listIds, list.id] })
-    }
+    await this.toggleListItem(list, itemId, target)
     return list
   }
 
-  /**
-   * Add a set of list-item ids to a manual list, skipping duplicates and
-   * mirroring membership onto any library-backed title items. Uses a single bulk
-   * library write (no per-entry auto-list recompute). Returns the count added.
-   */
+  /** Add items to a manual list, skipping those already there. Returns the count added. */
   async addItemsToList(itemIds: string[], listId: string): Promise<number> {
     const list = this.get().lists.find((l) => l.id === listId)
     if (!list || list.rules?.enabled) return 0
-    const existing = new Set(list.itemIds)
-    const toAdd = Array.from(new Set(itemIds)).filter((id) => !existing.has(id))
-    if (toAdd.length === 0) return 0
-    await this.get().setList({ ...list, itemIds: [...list.itemIds, ...toAdd] })
-    const libPatches: LibraryEntry[] = []
-    for (const id of toAdd) {
-      const entry = this.get().library[id]
-      if (entry && !entry.listIds.includes(listId)) {
-        libPatches.push({ ...entry, listIds: [...entry.listIds, listId] })
-      }
-    }
-    if (libPatches.length > 0) {
-      await db.bulkSetLibraryEntries(libPatches)
-      this.set((s) => {
-        const lib = { ...s.library }
-        for (const e of libPatches) lib[e.id] = e
-        return { library: lib }
-      })
-    }
-    return toAdd.length
+    const merged = [...new Set([...list.itemIds, ...itemIds])]
+    const added = merged.length - list.itemIds.length
+    if (added > 0) await this.get().setList({ ...list, itemIds: merged })
+    return added
   }
 
   async removeListItem(list: CustomList, itemId: string): Promise<void> {
-    if (list.rules?.enabled) return
-    const nextMeta = list.itemMeta ? { ...list.itemMeta } : undefined
-    if (nextMeta) delete nextMeta[itemId]
-    await this.get().setList({ ...list, itemIds: list.itemIds.filter((id) => id !== itemId), itemMeta: nextMeta })
-    const entry = isEpisodeItem(itemId) ? undefined : this.get().library[itemId]
-    if (entry && entry.listIds.includes(list.id)) {
-      await this.get().setLibraryEntry({ ...entry, listIds: entry.listIds.filter((id) => id !== list.id) })
-    }
+    if (list.rules?.enabled || !list.itemIds.includes(itemId)) return
+    await this.toggleListItem(list, itemId)
   }
 }
