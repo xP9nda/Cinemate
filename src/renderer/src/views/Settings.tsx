@@ -2,12 +2,15 @@ import React, { useState, useRef, useEffect, useMemo, useCallback, KeyboardEvent
 import { toast } from 'sonner'
 import { Key, User, Palette, Database, Download, Upload, Trash2, Eye, EyeOff, Camera, FolderOpen, Loader2, Check, Tag, Plus, X, Sliders, HardDrive, RefreshCw, ChevronDown, ChevronUp, ChevronRight, PanelLeft, ArrowDownToLine, CircleCheck, AlertCircle, RotateCw, ListOrdered } from 'lucide-react'
 import { ImportDialog } from '../components/ImportDialog'
+import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { useStore } from '../lib/store'
 import { useUpdater } from '../lib/updater'
 import { Progress } from '../components/ui/progress'
 import * as db from '../lib/db'
 import type { CacheStats, CacheCategory } from '../lib/db'
-import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, fmtBytes } from '../lib/utils'
+import { parseBackup } from '../lib/importHelpers'
+import { isApiKeyAccepted } from '../lib/tmdb'
+import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, cn, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
@@ -29,16 +32,19 @@ export function Settings() {
   const watchHistory = useStore(s => s.watchHistory)
   const library = useStore(s => s.library)
   const lists = useStore(s => s.lists)
-  const convertAllRatings = useStore(s => s.convertAllRatings)
+  const collection = useStore(s => s.collection)
+  const setRatingSystem = useStore(s => s.setRatingSystem)
 
   const [apiKey, setApiKey] = useState(settings.apiKey ?? '')
   const [showKey, setShowKey] = useState(false)
   const [username, setUsername] = useState(settings.username)
+  const [checkingKey, setCheckingKey] = useState(false)
   const [keySaved, setKeySaved] = useState(false)
   const [clearConfirm, setClearConfirm] = useState(false)
   const [clearEverythingConfirm, setClearEverythingConfirm] = useState(false)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
-  const [importing, setImporting] = useState(false)
+  const [backup, setBackup] = useState<ReturnType<typeof parseBackup> | null>(null)
+  const [restoring, setRestoring] = useState(false)
   const [dataDir, setDataDir] = useState('')
   const [dataDirInput, setDataDirInput] = useState('')
   const [changingDir, setChangingDir] = useState(false)
@@ -55,7 +61,14 @@ export function Settings() {
   }, [])
 
   const handleSaveApiKey = async () => {
-    await updateSettings({ apiKey: apiKey.trim() || null })
+    const key = apiKey.trim()
+    if (checkingKey) return
+    setCheckingKey(true)
+    const accepted = !key || await isApiKeyAccepted(key)
+    setCheckingKey(false)
+    if (!accepted) { toast.error('TMDb does not accept this key. Check that you copied the whole API Key.'); return }
+    await updateSettings({ apiKey: key || null })
+    if (!key) { toast.success('API key removed'); return }
     setKeySaved(true)
     toast.success('API key saved')
     setTimeout(() => setKeySaved(false), 2000)
@@ -69,15 +82,13 @@ export function Settings() {
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
     try {
-      const dataUrl = await compressAvatar(file)
-      await updateSettings({ avatar: dataUrl })
+      await updateSettings({ avatar: await shrinkAvatar(file) })
       toast.success('Avatar updated')
     } catch {
-      toast.error('Failed to process avatar')
-    } finally {
-      if (avatarRef.current) avatarRef.current.value = ''
+      toast.error('That picture could not be read')
     }
   }
 
@@ -88,7 +99,7 @@ export function Settings() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `cinemate-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = `cinemate-backup-${dayKey()}.json`
       a.click()
       URL.revokeObjectURL(url)
       toast.success('Backup exported')
@@ -97,32 +108,51 @@ export function Settings() {
     }
   }
 
-  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Only reads the file. Nothing is replaced until the user has seen what is in it.
+  const handlePickBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
-    setImporting(true)
     try {
-      const text = await file.text()
-      await importData(text)
-      toast.success('Data imported. Reloading...')
+      setBackup(parseBackup(await file.text()))
+    } catch (err) {
+      toast.error((err as Error).message)
+    }
+  }
+
+  const handleRestoreBackup = async () => {
+    if (!backup) return
+    setRestoring(true)
+    try {
+      await importData(backup)
+      toast.success('Backup restored. Reloading...')
       setTimeout(() => window.location.reload(), 800)
     } catch {
-      toast.error('Import failed: invalid backup file')
-      setImporting(false)
-      if (fileRef.current) fileRef.current.value = ''
+      toast.error('The backup could not be saved, so your data was left as it was.')
+      setRestoring(false)
+      setBackup(null)
     }
   }
 
   const handleClearData = async () => {
-    await clearData()
     setClearConfirm(false)
-    toast.success('All data cleared. Reloading...')
-    setTimeout(() => window.location.reload(), 800)
+    try {
+      await clearData()
+      toast.success('All data cleared. Reloading...')
+      setTimeout(() => window.location.reload(), 800)
+    } catch {
+      toast.error('Your data could not be cleared, so it was left as it was.')
+    }
   }
 
   const handleClearEverythingAndClose = async () => {
-    await db.deleteEntireDataFolder()
-    window.electron.window.close()
+    try {
+      await db.deleteEntireDataFolder()
+      window.electron.window.close()
+    } catch {
+      setClearEverythingConfirm(false)
+      toast.error('Not everything could be deleted. Close other programs that use the data folder and try again.')
+    }
   }
 
   const handleChangeDir = async () => {
@@ -134,8 +164,10 @@ export function Settings() {
       setDataDir(trimmed)
       await useStore.getState().init()
       toast.success('Data directory updated')
-    } catch {
-      toast.error('Failed to update data directory')
+    } catch (err) {
+      // Electron puts its own words in front of the reason.
+      const reason = (err as Error).message.replace(/^.*?Error: /, '')
+      toast.error('Data directory not changed', { description: reason })
     } finally {
       setChangingDir(false)
     }
@@ -224,8 +256,8 @@ export function Settings() {
                   {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
-              <Button size="sm" onClick={handleSaveApiKey} variant={keySaved ? 'teal' : 'default'}>
-                {keySaved ? 'Saved' : 'Save Key'}
+              <Button size="sm" onClick={handleSaveApiKey} disabled={checkingKey} variant={keySaved ? 'teal' : 'default'}>
+                {checkingKey ? 'Checking' : keySaved ? 'Saved' : 'Save Key'}
               </Button>
             </div>
           </div>
@@ -309,6 +341,7 @@ export function Settings() {
                 <button
                   key={opt.value}
                   onClick={() => updateSettings({ seasonDisplay: opt.value })}
+                  aria-pressed={settings.seasonDisplay === opt.value}
                   className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
                     settings.seasonDisplay === opt.value
                       ? 'border-primary/40 bg-primary/5'
@@ -322,42 +355,18 @@ export function Settings() {
                 </button>
               ))}
             </div>
-            <button
-              onClick={() => updateSettings({ showSeasonMetadata: !settings.showSeasonMetadata })}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                settings.showSeasonMetadata ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-              }`}
-            >
-              <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                settings.showSeasonMetadata ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-              }`}>
-                {settings.showSeasonMetadata && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <div>
-                <p className={`text-sm font-medium ${settings.showSeasonMetadata ? 'text-primary' : ''}`}>Show season metadata</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Display total and watched runtime, air dates, and average score under each season. When off, only the episode count and watched progress are shown.
-                </p>
-              </div>
-            </button>
-            <button
-              onClick={() => updateSettings({ showSeasonOverview: !settings.showSeasonOverview })}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                settings.showSeasonOverview ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-              }`}
-            >
-              <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                settings.showSeasonOverview ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-              }`}>
-                {settings.showSeasonOverview && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <div>
-                <p className={`text-sm font-medium ${settings.showSeasonOverview ? 'text-primary' : ''}`}>Show season description</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  When a season is expanded, show its description above the episode list.
-                </p>
-              </div>
-            </button>
+            <ToggleCard
+              label="Show season metadata"
+              description="Display total and watched runtime, air dates, and average score under each season. When off, only the episode count and watched progress are shown."
+              checked={settings.showSeasonMetadata}
+              onToggle={() => updateSettings({ showSeasonMetadata: !settings.showSeasonMetadata })}
+            />
+            <ToggleCard
+              label="Show season description"
+              description="When a season is expanded, show its description above the episode list."
+              checked={settings.showSeasonOverview}
+              onToggle={() => updateSettings({ showSeasonOverview: !settings.showSeasonOverview })}
+            />
           </div>
 
           <div className="space-y-2 pt-2">
@@ -416,10 +425,7 @@ export function Settings() {
             <Select
               value={settings.ratingSystem}
               onValueChange={async (v) => {
-                const newSystem = v as RatingSystem
-                const oldSystem = settings.ratingSystem
-                await updateSettings({ ratingSystem: newSystem })
-                await convertAllRatings(oldSystem, newSystem)
+                await setRatingSystem(v as RatingSystem)
                 toast.success('Rating scale updated. All existing ratings converted.')
               }}
             >
@@ -432,79 +438,31 @@ export function Settings() {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rules">Logging Rules</Label>
-            <button
-              onClick={() => updateSettings({ autoRemoveWatchlist: !settings.autoRemoveWatchlist })}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                settings.autoRemoveWatchlist ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-              }`}
-            >
-              <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                settings.autoRemoveWatchlist ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-              }`}>
-                {settings.autoRemoveWatchlist && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <div>
-                <p className={`text-sm font-medium ${settings.autoRemoveWatchlist ? 'text-primary' : ''}`}>Auto-remove from watchlist on log</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Logging a movie as watched moves it from your watchlist to watched. For TV shows and anime, logging any episode moves it from watchlist to in progress.
-                </p>
-              </div>
-            </button>
-            <button
-              onClick={() => updateSettings({ allowFutureDates: !settings.allowFutureDates })}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                settings.allowFutureDates ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-              }`}
-            >
-              <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                settings.allowFutureDates ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-              }`}>
-                {settings.allowFutureDates && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <div>
-                <p className={`text-sm font-medium ${settings.allowFutureDates ? 'text-primary' : ''}`}>Allow future dates when logging</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Unlocks future dates in the date picker so you can log planned watches or pre-schedule entries.
-                </p>
-              </div>
-            </button>
-            <button
-              onClick={() => updateSettings({ autoScrollToNextEpisode: !settings.autoScrollToNextEpisode })}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                settings.autoScrollToNextEpisode ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-              }`}
-            >
-              <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                settings.autoScrollToNextEpisode ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-              }`}>
-                {settings.autoScrollToNextEpisode && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <div>
-                <p className={`text-sm font-medium ${settings.autoScrollToNextEpisode ? 'text-primary' : ''}`}>Auto-scroll to up next episode</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  When opening a show from Continue Watching, automatically scroll to and expand the next unwatched episode.
-                </p>
-              </div>
-            </button>
-            <button
-              onClick={() => updateSettings({ markCaughtUpAsWatched: !settings.markCaughtUpAsWatched })}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                settings.markCaughtUpAsWatched ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-              }`}
-            >
-              <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                settings.markCaughtUpAsWatched ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-              }`}>
-                {settings.markCaughtUpAsWatched && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <div>
-                <p className={`text-sm font-medium ${settings.markCaughtUpAsWatched ? 'text-primary' : ''}`}>Mark caught-up shows as watched</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  When every episode that has aired so far is logged, mark the show as watched even if more episodes are scheduled to air later.
-                </p>
-              </div>
-            </button>
+            <p className="text-sm font-medium leading-none">Logging Rules</p>
+            <ToggleCard
+              label="Auto-remove from watchlist on log"
+              description="Logging a movie as watched moves it from your watchlist to watched. For TV shows and anime, logging any episode moves it from watchlist to in progress."
+              checked={settings.autoRemoveWatchlist}
+              onToggle={() => updateSettings({ autoRemoveWatchlist: !settings.autoRemoveWatchlist })}
+            />
+            <ToggleCard
+              label="Allow future dates when logging"
+              description="Unlocks future dates in the date picker so you can log planned watches or pre-schedule entries."
+              checked={settings.allowFutureDates}
+              onToggle={() => updateSettings({ allowFutureDates: !settings.allowFutureDates })}
+            />
+            <ToggleCard
+              label="Auto-scroll to up next episode"
+              description="When opening a show from Continue Watching, automatically scroll to and expand the next unwatched episode."
+              checked={settings.autoScrollToNextEpisode}
+              onToggle={() => updateSettings({ autoScrollToNextEpisode: !settings.autoScrollToNextEpisode })}
+            />
+            <ToggleCard
+              label="Mark caught-up shows as watched"
+              description="When every episode that has aired so far is logged, mark the show as watched even if more episodes are scheduled to air later."
+              checked={settings.markCaughtUpAsWatched}
+              onToggle={() => updateSettings({ markCaughtUpAsWatched: !settings.markCaughtUpAsWatched })}
+            />
           </div>
 
           <div className="space-y-3">
@@ -515,77 +473,38 @@ export function Settings() {
               </p>
             </div>
             <div className="space-y-2">
-              {SPOILER_TOGGLES.map((item) => {
-                const checked = settings.spoilerProtection[item.key]
-                const toggle = () => updateSettings({ spoilerProtection: { ...settings.spoilerProtection, [item.key]: !checked } })
-
-                // Season descriptions get an inline reveal-threshold switcher, so the
-                // card is a div (a button can't legally nest the switcher buttons).
-                if (item.key === 'seasonDescriptions') {
-                  return (
-                    <div
-                      key={item.key}
-                      className={`rounded-lg border transition-colors ${
-                        checked ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-                      }`}
-                    >
-                      <button onClick={toggle} className="w-full text-left flex items-start gap-3 p-3 cursor-pointer">
-                        <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                          checked ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-                        }`}>
-                          {checked && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                        </div>
-                        <div>
-                          <p className={`text-sm font-medium ${checked ? 'text-primary' : ''}`}>{item.label}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
-                        </div>
-                      </button>
-                      {checked && (
-                        <div role="radiogroup" aria-label="Reveal season descriptions" className="flex flex-wrap gap-1 px-3 pb-3 pl-10">
-                          {SEASON_DESC_REVEAL_OPTIONS.map((opt) => {
-                            const active = settings.spoilerProtection.seasonDescriptionRevealAt === opt.value
-                            return (
-                              <button
-                                key={opt.value}
-                                role="radio"
-                                aria-checked={active}
-                                onClick={() => updateSettings({ spoilerProtection: { ...settings.spoilerProtection, seasonDescriptionRevealAt: opt.value } })}
-                                className={`px-2.5 py-1 rounded-md border text-xs transition-colors cursor-pointer ${
-                                  active
-                                    ? 'border-primary/40 bg-primary/5 text-primary'
-                                    : 'border-border/50 bg-card text-muted-foreground hover:text-foreground hover:bg-secondary'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )}
+              {SPOILER_TOGGLES.map(({ key, label, description }) => (
+                <ToggleCard
+                  key={key}
+                  label={label}
+                  description={description}
+                  checked={settings.spoilerProtection[key]}
+                  onToggle={() => updateSettings({ spoilerProtection: { ...settings.spoilerProtection, [key]: !settings.spoilerProtection[key] } })}
+                >
+                  {key === 'seasonDescriptions' && (
+                    <div role="radiogroup" aria-label="Reveal season descriptions" className="flex flex-wrap gap-1 px-3 pb-3 pl-10">
+                      {SEASON_DESC_REVEAL_OPTIONS.map((opt) => {
+                        const active = settings.spoilerProtection.seasonDescriptionRevealAt === opt.value
+                        return (
+                          <button
+                            key={opt.value}
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => updateSettings({ spoilerProtection: { ...settings.spoilerProtection, seasonDescriptionRevealAt: opt.value } })}
+                            className={`px-2.5 py-1 rounded-md border text-xs transition-colors cursor-pointer ${
+                              active
+                                ? 'border-primary/40 bg-primary/5 text-primary'
+                                : 'border-border/50 bg-card text-muted-foreground hover:text-foreground hover:bg-secondary'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        )
+                      })}
                     </div>
-                  )
-                }
-
-                return (
-                  <button
-                    key={item.key}
-                    onClick={toggle}
-                    className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
-                      checked ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
-                    }`}
-                  >
-                    <div className={`mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors ${
-                      checked ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-                    }`}>
-                      {checked && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                    </div>
-                    <div>
-                      <p className={`text-sm font-medium ${checked ? 'text-primary' : ''}`}>{item.label}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
-                    </div>
-                  </button>
-                )
-              })}
+                  )}
+                </ToggleCard>
+              ))}
             </div>
           </div>
         </section>
@@ -663,18 +582,16 @@ export function Settings() {
                 size="sm"
                 variant="outline"
                 onClick={() => fileRef.current?.click()}
-                disabled={importing}
                 className="gap-1.5"
               >
-                {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                {importing ? 'Importing' : 'Import'}
+                <Upload className="h-3.5 w-3.5" /> Import
               </Button>
               <input
                 ref={fileRef}
                 type="file"
                 accept=".json"
                 className="hidden"
-                onChange={handleImport}
+                onChange={handlePickBackup}
                 aria-label="Import backup file"
               />
             </div>
@@ -701,6 +618,7 @@ export function Settings() {
                   value={dataDirInput}
                   onChange={(e) => setDataDirInput(e.target.value)}
                   placeholder="Path to data directory"
+                  aria-label="Path to data directory"
                   className="flex-1 text-xs font-mono h-8"
                 />
                 <Button
@@ -715,7 +633,7 @@ export function Settings() {
               </div>
               {dataDirInput.trim() !== dataDir && dataDirInput.trim() && (
                 <p className="text-xs text-warning">
-                  All data files will be copied to the new location and removed from the old one. The app will reload after applying.
+                  All data files will be copied to the new location and removed from the old one.
                 </p>
               )}
             </div>
@@ -723,7 +641,7 @@ export function Settings() {
             <div className="flex items-center justify-between p-3 rounded-lg bg-destructive/5 border border-destructive/20">
               <div>
                 <p className="text-sm font-medium text-destructive">Clear All Data</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Permanently delete your library, history, and lists</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Permanently delete your library, history, lists, and collection</p>
               </div>
               <Button size="sm" variant="destructive" onClick={() => setClearConfirm(true)} className="gap-1.5">
                 <Trash2 className="h-3.5 w-3.5" /> Clear
@@ -751,31 +669,66 @@ export function Settings() {
 
       <ImportDialog open={importDialogOpen} onOpenChange={setImportDialogOpen} />
 
-      <Dialog open={clearConfirm} onOpenChange={(v) => !v && setClearConfirm(false)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Clear all data?</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This will permanently delete your entire library, watch history, and custom lists. This action cannot be undone.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setClearConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={handleClearData}>Yes, Clear Everything</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={backup !== null}
+        title="Restore this backup?"
+        action="Replace My Data"
+        destructive
+        busy={restoring}
+        onConfirm={handleRestoreBackup}
+        onClose={() => setBackup(null)}
+      >
+        <p>
+          Everything you have now is replaced by what is in the backup{backup?.settings ? ', including your settings' : ''}. This action cannot be undone.
+        </p>
+        {backup && (
+          <table className="w-full text-foreground tabular-nums">
+            <thead>
+              <tr className="text-xs text-muted-foreground">
+                <td />
+                <th scope="col" className="text-right font-normal">Now</th>
+                <th scope="col" className="text-right font-normal">Backup</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                { label: 'Library', now: Object.keys(library).length, then: backup.library.length },
+                { label: 'History', now: watchHistory.length, then: backup.watchHistory.length },
+                { label: 'Lists', now: lists.length, then: backup.lists?.length ?? lists.length },
+                { label: 'Collection', now: collection.length, then: backup.collection?.length ?? collection.length },
+              ].map(({ label, now, then }) => (
+                <tr key={label}>
+                  <th scope="row" className="text-left font-normal">{label}</th>
+                  <td className="text-right">{now}</td>
+                  <td className="text-right font-medium">{then}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </ConfirmDialog>
 
-      <Dialog open={clearEverythingConfirm} onOpenChange={(v) => !v && setClearEverythingConfirm(false)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Factory reset?</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This will permanently delete <strong>all data including your settings, API key, and cache</strong>. The app will close immediately. This cannot be undone.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setClearEverythingConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={handleClearEverythingAndClose}>Yes, Reset &amp; Close</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={clearConfirm}
+        title="Clear all data?"
+        action="Yes, Clear Everything"
+        destructive
+        onConfirm={handleClearData}
+        onClose={() => setClearConfirm(false)}
+      >
+        This will permanently delete your entire library, watch history, custom lists, and collection. Your settings are kept. This action cannot be undone.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={clearEverythingConfirm}
+        title="Factory reset?"
+        action="Yes, Reset & Close"
+        destructive
+        onConfirm={handleClearEverythingAndClose}
+        onClose={() => setClearEverythingConfirm(false)}
+      >
+        This will permanently delete <strong>all data including your settings, API key, and cache</strong>. The app will close immediately. This cannot be undone.
+      </ConfirmDialog>
     </ScrollArea>
   )
 }
@@ -909,7 +862,7 @@ function TagsSection({
   const allTags = Array.from(new Set([...customTags, ...Object.keys(historyTagCounts)])).sort()
 
   const addTag = () => {
-    const tag = newTagInput.trim().toLowerCase().replace(/[,;]/g, '')
+    const tag = normalizeTag(newTagInput)
     if (!tag || customTags.includes(tag)) { setNewTagInput(''); return }
     updateSettings({ customTags: [...customTags, tag] })
     setNewTagInput('')
@@ -937,6 +890,7 @@ function TagsSection({
           onChange={(e) => setNewTagInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="New tag name..."
+          aria-label="New tag name"
           className="flex-1 h-9 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background"
         />
         <Button size="sm" onClick={addTag} disabled={!newTagInput.trim()} className="gap-1.5">
@@ -1124,7 +1078,7 @@ function PaginationSection() {
       <SectionHeader icon={<ListOrdered className="h-4 w-4" />} title="Pagination" />
       <p className="text-sm text-muted-foreground">
         Choose how many items load at once in each view. Smaller pages render faster on a large library;
-        pick &ldquo;All&rdquo; to load everything and hide the Load More button.
+        pick "All" to load everything and hide the Load More button.
       </p>
       <div className="rounded-lg border border-border/50 bg-card divide-y divide-border/50">
         {PAGINATION_CONTEXTS.map(({ key, label, desc }) => (
@@ -1137,7 +1091,7 @@ function PaginationSection() {
               value={String(pag[key] ?? DEFAULT_PAGINATION[key])}
               onValueChange={(v) => handleChange(key, Number(v))}
             >
-              <SelectTrigger className="h-8 w-24 text-xs flex-shrink-0"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label={label} className="h-8 w-24 text-xs flex-shrink-0"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {PAGE_SIZE_OPTIONS.map((n) => (
                   <SelectItem key={n} value={String(n)}>{n === 0 ? 'All' : n}</SelectItem>
@@ -1148,25 +1102,20 @@ function PaginationSection() {
         ))}
       </div>
 
-      <Dialog open={confirmAll !== null} onOpenChange={(v) => !v && setConfirmAll(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Show all items?</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Your {confirmCtx?.label.toLowerCase()} currently holds{' '}
-            <span className="font-medium text-foreground tabular-nums">
-              {confirmAll ? counts[confirmAll].toLocaleString() : ''}
-            </span>{' '}
-            items. Loading them all at once instead of in pages may result in long load times and
-            worse performance. You can switch back to a paged size at any time.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setConfirmAll(null)}>Cancel</Button>
-            <Button onClick={() => { if (confirmAll) apply(confirmAll, 0); setConfirmAll(null) }}>
-              Show all anyway
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirmAll !== null}
+        title="Show all items?"
+        action="Show all anyway"
+        onConfirm={() => { if (confirmAll) apply(confirmAll, 0); setConfirmAll(null) }}
+        onClose={() => setConfirmAll(null)}
+      >
+        Your {confirmCtx?.label.toLowerCase()} currently holds{' '}
+        <span className="font-medium text-foreground tabular-nums">
+          {confirmAll ? counts[confirmAll].toLocaleString() : ''}
+        </span>{' '}
+        items. Loading them all at once instead of in pages may result in long load times and
+        worse performance. You can switch back to a paged size at any time.
+      </ConfirmDialog>
     </section>
   )
 }
@@ -1195,7 +1144,8 @@ function CacheSection() {
     }, 600)
   }, [])
 
-  useEffect(() => { loadStats() }, [loadStats])
+  // The first look at the cache reads all of it from disk.
+  useEffect(() => { db.loadWholeCache().then(loadStats) }, [loadStats])
 
   const handleToggleExpand = (cat: CacheCategory) => {
     if (expanded === cat) {
@@ -1272,10 +1222,11 @@ function CacheSection() {
             { id: 'genres', label: 'Genre names', desc: 'ID-to-name mapping (Action, Drama...)', unit: 'days', value: ttl.genres, min: 1, max: 365 },
           ].map(({ id, label, desc, unit, value, min, max }) => (
             <div key={id} className="space-y-1">
-              <label className="text-xs text-muted-foreground font-medium">{label}</label>
+              <label htmlFor={`ttl-${id}`} className="text-xs text-muted-foreground font-medium">{label}</label>
               <p className="text-[10px] text-muted-foreground/70 leading-tight">{desc}</p>
               <div className="flex items-center gap-1.5">
                 <Input
+                  id={`ttl-${id}`}
                   type="number"
                   min={min}
                   max={max}
@@ -1294,21 +1245,17 @@ function CacheSection() {
       </div>
 
       {/* Usage */}
-      <Dialog open={clearCacheConfirm} onOpenChange={(v) => !v && setClearCacheConfirm(false)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Clear all cache?</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This will delete all locally cached TMDb data. Cinemate will re-fetch from the API as you browse. This cannot be undone.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setClearCacheConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={handleClearAll} disabled={clearing === 'all'}>
-              {clearing === 'all' ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              Clear Cache
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={clearCacheConfirm}
+        title="Clear all cache?"
+        action="Clear Cache"
+        destructive
+        busy={clearing === 'all'}
+        onConfirm={handleClearAll}
+        onClose={() => setClearCacheConfirm(false)}
+      >
+        This will delete all locally cached TMDb data. Cinemate will re-fetch from the API as you browse. This cannot be undone.
+      </ConfirmDialog>
 
       {stats && (
         <div className="rounded-lg border border-border/50 bg-card p-4 space-y-4">
@@ -1353,10 +1300,8 @@ function CacheSection() {
               return (
                 <div key={key}>
                   <div
-                    onClick={() => handleToggleExpand(key)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => e.key === 'Enter' && handleToggleExpand(key)}
+                    {...pressable(() => handleToggleExpand(key))}
+                    aria-expanded={isExpanded}
                     className="flex items-center gap-2 w-full py-1 px-1.5 rounded-md hover:bg-secondary/50 transition-colors cursor-pointer group"
                   >
                     {isExpanded
@@ -1370,7 +1315,7 @@ function CacheSection() {
                     <button
                       onClick={(e) => handleClearCategory(key, e)}
                       disabled={clearing !== null}
-                      className="text-[10px] text-muted-foreground hover:text-destructive transition-colors cursor-pointer opacity-0 group-hover:opacity-100 ml-2 flex-shrink-0 disabled:pointer-events-none"
+                      className="text-[10px] text-muted-foreground hover:text-destructive transition-colors cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ml-2 flex-shrink-0 disabled:pointer-events-none"
                       aria-label={`Clear ${label} cache`}
                     >
                       {clearing === key ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Clear'}
@@ -1396,8 +1341,8 @@ function CacheSection() {
                                 <span className="text-[10px] text-muted-foreground/60 tabular-nums flex-shrink-0 w-8 text-right">{fmtExpiry(entry.expiresAt)}</span>
                                 <button
                                   onClick={() => handleDeleteEntry(entry.key)}
-                                  className="opacity-0 group-hover/entry:opacity-100 transition-opacity text-muted-foreground hover:text-destructive flex-shrink-0 cursor-pointer ml-1"
-                                  aria-label="Delete cache entry"
+                                  className="opacity-0 group-hover/entry:opacity-100 focus-visible:opacity-100 transition-opacity text-muted-foreground hover:text-destructive flex-shrink-0 cursor-pointer ml-1"
+                                  aria-label={`Delete ${entry.label} from the cache`}
                                 >
                                   <Trash2 className="h-3 w-3" />
                                 </button>
@@ -1518,29 +1463,32 @@ function SectionHeader({ icon, title }: { icon: React.ReactNode; title: string }
   )
 }
 
-// Downscale an uploaded avatar to 256x256 and re-encode as JPEG so a 4 MB
-// camera photo doesn't end up serialised into settings.json (and every export).
-async function compressAvatar(file: File): Promise<string> {
-  const objectUrl = URL.createObjectURL(file)
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new Image()
-      i.onload = () => resolve(i)
-      i.onerror = reject
-      i.src = objectUrl
-    })
-    const TARGET = 256
-    const ratio = Math.min(1, TARGET / Math.max(img.width, img.height))
-    const w = Math.max(1, Math.round(img.width * ratio))
-    const h = Math.max(1, Math.round(img.height * ratio))
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('Canvas unavailable')
-    ctx.drawImage(img, 0, 0, w, h)
-    return canvas.toDataURL('image/jpeg', 0.85)
-  } finally {
-    URL.revokeObjectURL(objectUrl)
-  }
+/** A setting that is on or off, with room for more choices that only matter while it is on. */
+function ToggleCard({ label, description, checked, onToggle, children }: {
+  label: string
+  description: string
+  checked: boolean
+  onToggle: () => void
+  children?: React.ReactNode
+}) {
+  return (
+    <div className={cn(
+      'rounded-lg border transition-colors',
+      checked ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card hover:border-border hover:bg-secondary/30'
+    )}>
+      <button role="checkbox" aria-checked={checked} onClick={onToggle} className="w-full text-left flex items-start gap-3 p-3 rounded-lg cursor-pointer">
+        <div className={cn(
+          'mt-0.5 h-4 w-4 rounded flex-shrink-0 border-2 flex items-center justify-center transition-colors',
+          checked ? 'bg-primary border-primary' : 'border-muted-foreground/40'
+        )}>
+          {checked && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
+        </div>
+        <div>
+          <p className={cn('text-sm font-medium', checked && 'text-primary')}>{label}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{description}</p>
+        </div>
+      </button>
+      {checked && children}
+    </div>
+  )
 }
