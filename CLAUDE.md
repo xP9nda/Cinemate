@@ -71,3 +71,4 @@ grep -rn -e '—' -e '–' -e '·' -e '…' -e '“' -e '”' -e '’' -e '•' 
 - Theme tokens live in `globals.css` as CSS custom properties
 - Window frame is hidden; Electron draws the minimize/maximize/close buttons over TitleBar.tsx (titleBarOverlay in main/index.ts)
 - The `cn()` utility merges Tailwind classes (clsx + tailwind-merge)
+- Packages for the renderer go in `devDependencies`: they are bundled. All of `dependencies` ships with the app, so it only holds what the main process loads
