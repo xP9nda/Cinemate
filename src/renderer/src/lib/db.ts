@@ -510,6 +510,8 @@ function labelForCacheEntry(
     return { label: `Discover ${type}`, sublabel: page > 1 ? `page ${page}` : undefined }
   }
 
+  if (path === '/upcoming') return { label: 'Coming Up', sublabel: `Dates of ${Object.keys(d).length} titles` }
+
   return { label: path }
 }
 

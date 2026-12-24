@@ -83,7 +83,7 @@ export function setCountry(code: string): void {
   country = code
 }
 
-class TMDbError extends Error {
+export class TMDbError extends Error {
   constructor(public status: number, message: string) {
     super(message)
     this.name = 'TMDbError'
@@ -376,6 +376,16 @@ export async function getTitleCredits(type: 'movie' | 'tv', id: number): Promise
       if (err instanceof TMDbError && err.status === 404) return null
       throw err
     })
+}
+
+// What is next for a title. Never cached here: in the title's own cache file this
+// short answer would replace the full record.
+export async function getNextEpisode(id: number): Promise<Pick<TMDbTV, 'status' | 'networks' | 'next_episode_to_air'>> {
+  return apiFetch(`/tv/${id}`)
+}
+
+export async function getReleases(id: number): Promise<Pick<TMDbMovie, 'status' | 'release_date' | 'releases'>> {
+  return apiFetch<TMDbMovie>(`/movie/${id}`, { append_to_response: 'release_dates', country }, undefined, forCountry)
 }
 
 export async function searchMoviesWithYear(query: string, year?: number): Promise<{ results: TMDbSearchResult[] }> {

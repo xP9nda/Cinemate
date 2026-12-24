@@ -1,4 +1,4 @@
-import { Home, Search, BookOpen, BarChart2, List, Compass, Clock, Archive } from 'lucide-react'
+import { Home, Search, BookOpen, BarChart2, List, Compass, Clock, Archive, CalendarClock } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { SidebarConfig } from '../types'
 
@@ -16,6 +16,7 @@ export interface SidebarNavItem {
 export const SIDEBAR_NAV_ITEMS: SidebarNavItem[] = [
   { key: 'home', to: '/', icon: Home, label: 'Home', exact: true },
   { key: 'discover', to: '/discover', icon: Compass, label: 'Discover' },
+  { key: 'upcoming', to: '/upcoming', icon: CalendarClock, label: 'Coming Up' },
   { key: 'search', to: '/search', icon: Search, label: 'Search' },
   { key: 'library', to: '/library', icon: BookOpen, label: 'Library' },
   { key: 'log', to: '/log', icon: Clock, label: 'Watch Log' },
@@ -25,8 +26,8 @@ export const SIDEBAR_NAV_ITEMS: SidebarNavItem[] = [
 ]
 
 // Order the full item list per a saved config. Items missing from the saved
-// order (e.g. a nav item added in a newer app version) keep their default spot
-// by being appended in registry order, so upgrades never silently drop items.
+// order (e.g. a nav item added in a newer app version) go right after the item
+// they follow by default, so upgrades never silently drop or bury them.
 export function orderNavItems(config?: SidebarConfig): SidebarNavItem[] {
   const order = config?.order ?? []
   const remaining = new Map(SIDEBAR_NAV_ITEMS.map((it) => [it.key, it]))
@@ -38,9 +39,9 @@ export function orderNavItems(config?: SidebarConfig): SidebarNavItem[] {
       remaining.delete(key)
     }
   }
-  for (const it of SIDEBAR_NAV_ITEMS) {
-    if (remaining.has(it.key)) result.push(it)
-  }
+  SIDEBAR_NAV_ITEMS.forEach((it, i) => {
+    if (remaining.has(it.key)) result.splice(result.indexOf(SIDEBAR_NAV_ITEMS[i - 1]) + 1, 0, it)
+  })
   return result
 }
 

@@ -14,6 +14,7 @@ import { Library } from './views/Library'
 import { Log } from './views/Log'
 import { Stats } from './views/Stats'
 import { Discover } from './views/Discover'
+import { ComingUp } from './views/ComingUp'
 import { Lists } from './views/Lists'
 import { ListDetail } from './views/ListDetail'
 import { Settings } from './views/Settings'
@@ -90,6 +91,7 @@ export function App() {
               <Route path="/log" element={<Log />} />
               <Route path="/stats" element={<Stats />} />
               <Route path="/discover" element={<Discover />} />
+              <Route path="/upcoming" element={<ComingUp />} />
               <Route path="/lists" element={<Lists />} />
               <Route path="/lists/:id" element={<ListDetail />} />
               <Route path="/settings" element={<Settings />} />
