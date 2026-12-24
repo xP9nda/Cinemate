@@ -1,4 +1,6 @@
 import { parseImportDate } from './utils'
+import { isSpecial } from './mediaStats'
+import type { UserData } from './db'
 import type { CollectionFormat } from '../types'
 
 export type ImportSource = 'letterboxd' | 'trakt' | 'csv' | 'csv-watchlist'
@@ -705,7 +707,6 @@ export function parseTraktFiles(files: Record<string, string>): ParsedImport {
 
     const ratingsForShow = epRatings[tmdbId] ?? {}
     const notesForShow = epNotes[tmdbId] ?? {}
-    let totalWatched = 0
 
     // Each distinct episode key carries every one of its plays (repeat plays
     // are rewatches); sorted ascending so the first play reads as the original.
@@ -715,16 +716,14 @@ export function parseTraktFiles(files: Record<string, string>): ParsedImport {
         note: notesForShow[key] ?? '',
         plays: dates.map(d => ({ watchedAt: d })),
       }
-      totalWatched++
     }
     const sr = seasonRatings[tmdbId]
     if (sr) it.seasonRatings = { ...sr }
 
-    // A show counts as fully watched once watched episodes reach the aired
-    // count (specials can push the total over, hence >=).
-    if (it.airedEpisodes && totalWatched >= it.airedEpisodes) {
-      it.status = 'watched'
-    }
+    // Trakt's aired count leaves specials out, so they can't stand in for the
+    // episodes that are still missing.
+    const watched = [...episodes.keys()].filter(key => !isSpecial(key)).length
+    if (it.airedEpisodes && watched >= it.airedEpisodes) it.status = 'watched'
     map.set(traktKey('tv', tmdbId), it)
   }
 
@@ -920,6 +919,31 @@ export function parseTraktFiles(files: Record<string, string>): ParsedImport {
     collectionItems,
     profile,
   }
+}
+
+// ─── Backup ───────────────────────────────────────────────────────────────────
+
+/**
+ * Read a file made by Export. Anything else is refused with a message for the user,
+ * because restoring it would replace the library with nothing usable. A part the file
+ * doesn't have is left out, and stays as it is now.
+ */
+export function parseBackup(text: string): Partial<UserData> & Pick<UserData, 'library' | 'watchHistory'> {
+  let data: Record<string, unknown> | null = null
+  try { data = JSON.parse(text) } catch { /* reported below */ }
+  if (!Array.isArray(data?.library) || !Array.isArray(data.watchHistory)) {
+    throw new Error('This file is not a Cinemate backup.')
+  }
+  const { settings, library, watchHistory, lists, collection } = data as Partial<UserData> & Pick<UserData, 'library' | 'watchHistory'>
+  for (const [name, part] of Object.entries({ library, watchHistory, lists, collection })) {
+    if (part !== undefined && !(Array.isArray(part) && part.every(record => typeof record?.id === 'string'))) {
+      throw new Error(`This backup is damaged: its ${name} can't be read.`)
+    }
+  }
+  if (settings !== undefined && (settings === null || typeof settings !== 'object' || Array.isArray(settings))) {
+    throw new Error("This backup is damaged: its settings can't be read.")
+  }
+  return { settings, library, watchHistory, lists, collection }
 }
 
 // ─── History CSV ────────────────────────────────────────────────────────────────

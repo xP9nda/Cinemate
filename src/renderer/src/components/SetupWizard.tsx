@@ -1,8 +1,10 @@
 import React, { useRef, useState } from 'react'
-import { ArrowRight, Check, Eye, EyeOff, Film, Star, Tv, Upload } from 'lucide-react'
-import { Toaster } from 'sonner'
+import { ArrowRight, Check, Eye, EyeOff, Film, Loader2, Star, Tv, Upload } from 'lucide-react'
+import { toast } from 'sonner'
+import iconUrl from '../assets/icon.svg'
 import { useStore } from '../lib/store'
-import { cn } from '../lib/utils'
+import { isApiKeyAccepted } from '../lib/tmdb'
+import { cn, shrinkAvatar } from '../lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
@@ -12,19 +14,6 @@ import type { ImportSource } from '../lib/importHelpers'
 
 type WizardStep = 'welcome' | 'profile' | 'apikey' | 'import' | 'done'
 const CONTENT_STEPS: WizardStep[] = ['profile', 'apikey', 'import']
-
-// ─── Logo ─────────────────────────────────────────────────────────────────────
-
-function WizardLogo({ size = 48 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect x="2" y="2" width="20" height="20" rx="4" fill="hsl(262 33% 66%)" opacity="0.9" />
-      <rect x="5" y="7" width="3" height="10" rx="1" fill="white" opacity="0.9" />
-      <rect x="10.5" y="7" width="3" height="10" rx="1" fill="white" opacity="0.9" />
-      <rect x="16" y="7" width="3" height="10" rx="1" fill="hsl(176 53% 55%)" />
-    </svg>
-  )
-}
 
 // ─── Decorative left panel ────────────────────────────────────────────────────
 
@@ -63,7 +52,7 @@ function LeftPanel() {
 
       {/* Branding */}
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 z-10">
-        <WizardLogo size={56} />
+        <img src={iconUrl} width={56} height={56} alt="" draggable={false} />
         <div className="text-center space-y-1">
           <h2 className="font-serif text-2xl font-normal text-foreground">Cinemate</h2>
         </div>
@@ -81,26 +70,29 @@ function LeftPanel() {
 
 export function SetupWizard() {
   const updateSettings = useStore(s => s.updateSettings)
-  const theme = useStore(s => s.settings.theme)
+  const titleCount = useStore(s => Object.keys(s.library).length)
 
   const [step, setStep] = useState<WizardStep>('welcome')
   const [name, setName] = useState('')
   const [avatar, setAvatar] = useState<string | null>(null)
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
+  const [checkingKey, setCheckingKey] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [importSource, setImportSource] = useState<ImportSource | null>(null)
-  const [importedOnce, setImportedOnce] = useState(false)
   const avatarRef = useRef<HTMLInputElement>(null)
 
   const stepIdx = CONTENT_STEPS.indexOf(step)
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => setAvatar(reader.result as string)
-    reader.readAsDataURL(file)
+    try {
+      setAvatar(await shrinkAvatar(file))
+    } catch {
+      toast.error('That picture could not be read')
+    }
   }
 
   const openImport = (src: ImportSource) => {
@@ -114,7 +106,13 @@ export function SetupWizard() {
   }
 
   const handleApiKeyNext = async () => {
-    await updateSettings({ apiKey: apiKey.trim() || null })
+    const key = apiKey.trim()
+    if (!key || checkingKey) return
+    setCheckingKey(true)
+    const accepted = await isApiKeyAccepted(key)
+    setCheckingKey(false)
+    if (!accepted) { toast.error('TMDb does not accept this key. Check that you copied the whole API Key.'); return }
+    await updateSettings({ apiKey: key })
     setStep('import')
   }
 
@@ -125,32 +123,13 @@ export function SetupWizard() {
   return (
     <div className="flex flex-col h-full bg-background">
       <TitleBar />
-      <Toaster
-        position="bottom-right"
-        theme={theme}
-        toastOptions={{
-          style: {
-            background: 'hsl(var(--popover))',
-            border: '1px solid hsl(var(--border))',
-            color: 'hsl(var(--popover-foreground))'
-          },
-          actionButtonStyle: {
-            background: 'hsl(var(--primary))',
-            color: 'hsl(var(--primary-foreground))'
-          },
-          cancelButtonStyle: {
-            background: 'hsl(var(--muted))',
-            color: 'hsl(var(--muted-foreground))'
-          }
-        }}
-      />
 
       <div className="flex flex-1 overflow-hidden">
         <LeftPanel />
 
-        {/* Form panel */}
-        <div className="flex-1 flex flex-col items-center justify-center p-8 overflow-y-auto">
-          <div className="w-full max-w-sm">
+        {/* Form panel. Centered with auto margins, so a short window can still scroll to the top. */}
+        <div className="flex-1 flex flex-col p-8 overflow-y-auto">
+          <div className="w-full max-w-sm m-auto">
 
             {/* Step progress dots */}
             {step !== 'welcome' && step !== 'done' && (
@@ -191,6 +170,7 @@ export function SetupWizard() {
               <ApiKeyStep
                 apiKey={apiKey}
                 showKey={showKey}
+                checking={checkingKey}
                 onApiKeyChange={setApiKey}
                 onToggleShow={() => setShowKey((v) => !v)}
                 onNext={handleApiKeyNext}
@@ -200,7 +180,7 @@ export function SetupWizard() {
 
             {step === 'import' && (
               <ImportStep
-                importedOnce={importedOnce}
+                titleCount={titleCount}
                 onImport={openImport}
                 onNext={() => setStep('done')}
                 onBack={() => setStep('apikey')}
@@ -217,9 +197,7 @@ export function SetupWizard() {
       <ImportDialog
         open={importOpen}
         initialSource={importSource ?? undefined}
-        onOpenChange={(v) => {
-          if (!v) { setImportOpen(false); setImportedOnce(true) }
-        }}
+        onOpenChange={setImportOpen}
       />
     </div>
   )
@@ -231,7 +209,7 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
   return (
     <div className="text-center space-y-8">
       <div className="flex justify-center">
-        <WizardLogo size={56} />
+        <img src={iconUrl} width={56} height={56} alt="" draggable={false} />
       </div>
 
       <div className="space-y-3">
@@ -337,10 +315,11 @@ function ProfileStep({
 // ─── Step: API Key ────────────────────────────────────────────────────────────
 
 function ApiKeyStep({
-  apiKey, showKey, onApiKeyChange, onToggleShow, onNext, onBack,
+  apiKey, showKey, checking, onApiKeyChange, onToggleShow, onNext, onBack,
 }: {
   apiKey: string
   showKey: boolean
+  checking: boolean
   onApiKeyChange: (v: string) => void
   onToggleShow: () => void
   onNext: () => void
@@ -399,8 +378,8 @@ function ApiKeyStep({
 
       <div className="flex gap-2">
         <Button variant="ghost" onClick={onBack}>Back</Button>
-        <Button className="flex-1 gap-1" onClick={onNext} disabled={!apiKey.trim()}>
-          Continue <ArrowRight className="h-4 w-4" />
+        <Button className="flex-1 gap-1" onClick={onNext} disabled={!apiKey.trim() || checking}>
+          Continue {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
         </Button>
       </div>
     </div>
@@ -410,9 +389,9 @@ function ApiKeyStep({
 // ─── Step: Import ─────────────────────────────────────────────────────────────
 
 function ImportStep({
-  importedOnce, onImport, onNext, onBack,
+  titleCount, onImport, onNext, onBack,
 }: {
-  importedOnce: boolean
+  titleCount: number
   onImport: (src: ImportSource) => void
   onNext: () => void
   onBack: () => void
@@ -454,17 +433,17 @@ function ImportStep({
         </button>
       </div>
 
-      {importedOnce && (
+      {titleCount > 0 && (
         <div className="flex items-center gap-2.5 p-3 rounded-lg bg-green-500/10 border border-green-500/20 text-sm text-green-500">
           <Check className="h-4 w-4 flex-shrink-0" />
-          Import complete, your library is ready.
+          Your library now has {titleCount} title{titleCount === 1 ? '' : 's'}.
         </div>
       )}
 
       <div className="flex gap-2">
         <Button variant="ghost" onClick={onBack}>Back</Button>
         <Button className="flex-1 gap-1" onClick={onNext}>
-          {importedOnce ? 'Continue' : 'Skip for now'} <ArrowRight className="h-4 w-4" />
+          {titleCount > 0 ? 'Continue' : 'Skip for now'} <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
     </div>
