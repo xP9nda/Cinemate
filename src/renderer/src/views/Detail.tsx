@@ -29,6 +29,7 @@ import { CastRow, type CastMember } from '../components/shared/CastRow'
 import { ExternalLinks } from '../components/shared/ExternalLinks'
 import { AgeRating, ReleaseFacts } from '../components/shared/ReleaseFacts'
 import { FilmSeries } from '../components/shared/FilmSeries'
+import { EpisodeRatings } from '../components/shared/EpisodeRatings'
 import { SpoilerText } from '../components/shared/SpoilerText'
 import { MediaCard } from '../components/shared/MediaCard'
 import { WhereToWatch } from '../components/shared/WhereToWatch'
@@ -711,7 +712,10 @@ export function Detail() {
           {/* TV: All seasons + episodes */}
           {tv && (
             <section className="mt-8">
-              <h2 className="font-semibold text-sm mb-4">Episodes</h2>
+              <div className="flex flex-wrap items-center gap-x-2 mb-4">
+                <h2 className="font-semibold text-sm">Episodes</h2>
+                <EpisodeRatings seasons={allSeasons} progress={entry?.tvProgress} />
+              </div>
 
               {seasonsState === 'loading' ? (
                 <div className="space-y-2">
