@@ -2,15 +2,16 @@ import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, List as ListIcon, Trash2, Edit2, Film, Search, ArrowUp, ArrowDown, Zap, ArrowUpDown } from 'lucide-react'
 import { useStore } from '../lib/store'
-import { uid, posterUrl, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
+import { isEpisodeItem, parseEpisodeItem } from '../lib/mediaStats'
+import { uid, posterUrl, readChoice, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog'
 import { EmptyState } from '../components/shared/EmptyState'
 import { stripMarkdown } from '../components/shared/MarkdownContent'
 import { ListFormModal } from '../components/shared/ListFormModal'
+import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Badge } from '../components/ui/badge'
 import { toast } from 'sonner'
@@ -28,11 +29,6 @@ const LS = {
 const SORT_KEYS: ListSortKey[] = ['createdAt', 'name', 'itemCount']
 const SORT_DIRS: SortDir[] = ['asc', 'desc']
 
-function readLS<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-  const v = localStorage.getItem(key)
-  return (v && (allowed as readonly string[]).includes(v)) ? (v as T) : fallback
-}
-
 export function Lists() {
   const navigate = useNavigate()
   const lists = useStore(s => s.lists)
@@ -46,8 +42,8 @@ export function Lists() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
   const [search, setSearch] = useState(() => localStorage.getItem(LS.search) ?? '')
-  const [sort, setSort] = useState<ListSortKey>(() => readLS<ListSortKey>(LS.sort, SORT_KEYS, 'createdAt'))
-  const [sortDir, setSortDir] = useState<SortDir>(() => readLS<SortDir>(LS.sortDir, SORT_DIRS, 'desc'))
+  const [sort, setSort] = useState<ListSortKey>(() => readChoice(LS.sort, SORT_KEYS, 'createdAt'))
+  const [sortDir, setSortDir] = useState<SortDir>(() => readChoice(LS.sortDir, SORT_DIRS, 'desc'))
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
 
   useEffect(() => { localStorage.setItem(LS.search, search) }, [search])
@@ -127,7 +123,7 @@ export function Lists() {
             />
           </div>
           <Select value={sort} onValueChange={(v) => setSort(v as ListSortKey)}>
-            <SelectTrigger className="h-8 w-40 text-xs">
+            <SelectTrigger className="h-8 w-40 text-xs" aria-label="Sort by">
               <ArrowUpDown className="h-3 w-3 mr-1 opacity-60" />
               <SelectValue />
             </SelectTrigger>
@@ -177,7 +173,7 @@ export function Lists() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {pagedLists.map((list) => {
               const items = list.itemIds.slice(0, 4).map((id) => {
-                const libId = id.includes('::') ? id.slice(0, id.indexOf('::')) : id
+                const libId = isEpisodeItem(id) ? parseEpisodeItem(id).libId : id
                 return library[libId] ?? list.itemMeta?.[libId]
               }).filter(Boolean)
               return (
@@ -185,8 +181,6 @@ export function Lists() {
                   key={list.id}
                   className="rounded-xl bg-card border border-border/50 hover:border-border transition-colors overflow-hidden cursor-pointer"
                   onClick={() => navigate(`/lists/${list.id}`)}
-                  role="article"
-                  aria-label={list.name}
                 >
                   <div className="grid grid-cols-4 h-24">
                     {items.length > 0
@@ -195,7 +189,7 @@ export function Lists() {
                             {item!.posterPath ? (
                               <img
                                 src={posterUrl(item!.posterPath, 'w92')}
-                                alt={item!.title}
+                                alt=""
                                 className="w-full h-full object-cover"
                                 loading="lazy"
                               />
@@ -214,7 +208,8 @@ export function Lists() {
 
                   <div className="p-3">
                     <div className="flex items-start gap-2">
-                      <p className="font-medium text-sm flex-1">{list.name}</p>
+                      {/* A click on it reaches the card, which opens the list. */}
+                      <button className="font-medium text-sm flex-1 min-w-0 break-words text-left cursor-pointer">{list.name}</button>
                       {list.rules?.enabled && (
                         <Badge variant="default" className="gap-1 px-1.5 py-0 text-[10px] flex-shrink-0">
                           <Zap className="h-2.5 w-2.5" />
@@ -230,7 +225,7 @@ export function Lists() {
                         {list.itemIds.length} item{list.itemIds.length !== 1 ? 's' : ''}
                       </span>
                       <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                        <Button size="icon-sm" variant="ghost" onClick={() => setEditList(list)} aria-label="Edit list">
+                        <Button size="icon-sm" variant="ghost" onClick={() => setEditList(list)} aria-label={`Edit ${list.name}`}>
                           <Edit2 className="h-3 w-3" />
                         </Button>
                         <Button
@@ -238,7 +233,7 @@ export function Lists() {
                           variant="ghost"
                           onClick={() => setConfirmDelete(list.id)}
                           className="text-muted-foreground hover:text-destructive"
-                          aria-label="Delete list"
+                          aria-label={`Delete ${list.name}`}
                         >
                           <Trash2 className="h-3 w-3" />
                         </Button>
@@ -279,16 +274,16 @@ export function Lists() {
         />
       )}
 
-      <Dialog open={!!confirmDelete} onOpenChange={(v) => !v && setConfirmDelete(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Delete list?</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">This action cannot be undone. The list will be permanently deleted.</p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => confirmDelete && handleDelete(confirmDelete)}>Delete</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="Delete list?"
+        action="Delete"
+        destructive
+        onConfirm={() => { if (confirmDelete) void handleDelete(confirmDelete) }}
+        onClose={() => setConfirmDelete(null)}
+      >
+        This action cannot be undone. The list will be permanently deleted.
+      </ConfirmDialog>
     </ScrollArea>
   )
 }

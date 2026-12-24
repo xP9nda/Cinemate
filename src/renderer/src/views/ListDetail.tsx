@@ -1,11 +1,13 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Trash2, Film, Tv, Search, ArrowUp, ArrowDown, Zap, RefreshCw, Star, MessageSquare, Repeat2, Filter, ArrowUpDown, Edit2 } from 'lucide-react'
-import { useVirtualizer } from '@tanstack/react-virtual'
 import { useStore } from '../lib/store'
 import { useMediaStats, isEpisodeItem, parseEpisodeItem } from '../lib/mediaStats'
-import type { LibraryEntry, ListItemMeta, ListRules } from '../types'
-import { cn, posterUrl, fmtDate, fmtRating, resolvePageSize, DEFAULT_PAGINATION, effectiveRating } from '../lib/utils'
+import { playsOf } from '../lib/plays'
+import type { LibraryEntry, ListItemMeta, ListRule, ListRules, RatingSystem } from '../types'
+import {
+  cn, posterUrl, fmtDate, fmtRating, resolvePageSize, DEFAULT_PAGINATION, GENRE_NAMES, effectiveRating, episodeLabel, readChoice
+} from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
@@ -13,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { Badge } from '../components/ui/badge'
 import { EmptyState } from '../components/shared/EmptyState'
 import { MediaCard } from '../components/shared/MediaCard'
+import { PosterGrid } from '../components/shared/PosterGrid'
 import { MarkdownContent } from '../components/shared/MarkdownContent'
 import { ListFormModal } from '../components/shared/ListFormModal'
 import { MediaStatsBar } from '../components/shared/MediaStatsBar'
@@ -33,11 +36,6 @@ const LS = {
 const ITEM_SORT_KEYS: ItemSortKey[] = ['order', 'title', 'year', 'rating', 'watchedDate', 'addedDate']
 const MEDIA_FILTERS: MediaFilter[] = ['all', 'movie', 'tv', 'anime', 'episode']
 const SORT_DIRS: SortDir[] = ['asc', 'desc']
-
-function readLS<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-  const v = localStorage.getItem(key)
-  return (v && (allowed as readonly string[]).includes(v)) ? (v as T) : fallback
-}
 
 /**
  * Build a display-only LibraryEntry for a list item that isn't in the library.
@@ -60,13 +58,15 @@ function synthEntry(id: string, meta: ListItemMeta): LibraryEntry {
     review: '',
     watchedDate: null,
     addedDate: meta.addedAt ?? 0,
-    listIds: [],
     genreIds: [],
     tvProgress: null,
     seasonRatings: {},
     runtime: null,
   }
 }
+
+// One array for every render: a new one each time would keep the totals recounting.
+const NO_ITEMS: string[] = []
 
 export function ListDetail() {
   const { id } = useParams<{ id: string }>()
@@ -81,28 +81,9 @@ export function ListDetail() {
   const recomputeAutoLists = useStore(s => s.recomputeAutoLists)
   const PAGE_SIZE = resolvePageSize(listItemsPageSize, DEFAULT_PAGINATION.listItems)
 
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const gridRef = useRef<HTMLDivElement>(null)
-  const [colCount, setColCount] = useState(4)
-  const [scrollMargin, setScrollMargin] = useState(0)
-  const CARD_WIDTH = 140
-  const GAP = 16
-
-  const measureScrollMargin = useCallback(() => {
-    if (!gridRef.current) return
-    let offset = 0
-    let node: HTMLElement | null = gridRef.current
-    while (node && node !== scrollRef.current) {
-      offset += node.offsetTop
-      node = node.offsetParent as HTMLElement | null
-    }
-    setScrollMargin(offset)
-  }, [])
-
   const list = lists.find((l) => l.id === id)
 
-  const itemIds = list?.itemIds ?? []
+  const itemIds = list?.itemIds ?? NO_ITEMS
   const itemMeta = list?.itemMeta
 
   // Resolve a non-episode item to a display entry: the live library entry if
@@ -124,31 +105,20 @@ export function ListDetail() {
 
   const stats = useMediaStats(validItemIds, library, itemMeta)
 
-  // Play counts for every card in one pass over the watch history, keyed by
-  // media id for a title and "mediaId::epKey" for an episode. Counting per card
-  // instead re-scanned the whole history once per rendered item.
-  const playCounts = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const h of watchHistory) {
-      const key = h.episodeKey ? `${h.mediaId}::${h.episodeKey}` : h.mediaId
-      counts.set(key, (counts.get(key) ?? 0) + 1)
-    }
-    return counts
-  }, [watchHistory])
-
   const [search, setSearch] = useState(() => localStorage.getItem(LS.search) ?? '')
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>(
-    () => readLS<MediaFilter>(LS.media, MEDIA_FILTERS, 'all')
+    () => readChoice(LS.media, MEDIA_FILTERS, 'all')
   )
   const [sort, setSort] = useState<ItemSortKey>(
-    () => readLS<ItemSortKey>(LS.sort, ITEM_SORT_KEYS, 'order')
+    () => readChoice(LS.sort, ITEM_SORT_KEYS, 'order')
   )
   const [sortDir, setSortDir] = useState<SortDir>(
-    () => readLS<SortDir>(LS.sortDir, SORT_DIRS, 'asc')
+    () => readChoice(LS.sortDir, SORT_DIRS, 'asc')
   )
 
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [editOpen, setEditOpen] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => { localStorage.setItem(LS.search, search) }, [search])
   useEffect(() => { localStorage.setItem(LS.media, mediaFilter) }, [mediaFilter])
@@ -229,38 +199,6 @@ export function ListDetail() {
 
   const filtersActive = !!search.trim() || mediaFilter !== 'all'
 
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width
-      setColCount(Math.max(1, Math.floor((w + GAP) / (CARD_WIDTH + GAP))))
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  // Re-measure whenever the container height changes (description reflow)
-  useLayoutEffect(() => {
-    measureScrollMargin()
-    const el = containerRef.current
-    if (!el) return
-    const ro = new ResizeObserver(measureScrollMargin)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [measureScrollMargin])
-
-  const rowCount = Math.ceil(pagedItemIds.length / colCount)
-  const rowVirtualizer = useVirtualizer({
-    count: rowCount,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => Math.round(CARD_WIDTH * 1.5) + GAP,
-    overscan: 3,
-    scrollMargin,
-  })
-  useEffect(() => { rowVirtualizer.measure() }, [colCount])
-  useEffect(() => { rowVirtualizer.measure() }, [pagedItemIds.length])
-
   if (!list) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-4">
@@ -286,7 +224,6 @@ export function ListDetail() {
     setEditOpen(false)
   }
 
-  const [refreshing, setRefreshing] = useState(false)
   const handleRefresh = async () => {
     if (refreshing) return
     setRefreshing(true)
@@ -305,8 +242,8 @@ export function ListDetail() {
 
   return (
     <>
-    <div ref={scrollRef} className="h-full overflow-y-auto overflow-x-hidden">
-      <div ref={containerRef} className="p-4 space-y-4">
+    <div className="h-full overflow-y-auto overflow-x-hidden">
+      <div className="p-4 space-y-4">
         <div>
           <Button variant="ghost" size="sm" onClick={() => navigate('/lists')} className="-ml-2 mb-3 gap-1">
             <ArrowLeft className="h-4 w-4" /> Lists
@@ -379,7 +316,7 @@ export function ListDetail() {
               />
             </div>
             <Select value={mediaFilter} onValueChange={(v) => setMediaFilter(v as MediaFilter)}>
-              <SelectTrigger className="h-8 w-32 text-xs">
+              <SelectTrigger className="h-8 w-32 text-xs" aria-label="Media type">
                 <Filter className="h-3 w-3 mr-1 opacity-60" />
                 <SelectValue />
               </SelectTrigger>
@@ -392,7 +329,7 @@ export function ListDetail() {
               </SelectContent>
             </Select>
             <Select value={sort} onValueChange={(v) => setSort(v as ItemSortKey)}>
-              <SelectTrigger className="h-8 w-40 text-xs">
+              <SelectTrigger className="h-8 w-40 text-xs" aria-label="Sort by">
                 <ArrowUpDown className="h-3 w-3 mr-1 opacity-60" />
                 <SelectValue />
               </SelectTrigger>
@@ -435,66 +372,41 @@ export function ListDetail() {
           />
         ) : (
           <>
-          <div ref={gridRef} style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
-            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-              const startIdx = virtualRow.index * colCount
-              const rowIds = pagedItemIds.slice(startIdx, startIdx + colCount)
+          <PosterGrid items={pagedItemIds} cardWidth={140} gap={16}>
+            {(itemId) => {
+              const plays = playsOf(watchHistory, itemId).length
+              if (isEpisodeItem(itemId)) {
+                const { libId, episodeKey } = parseEpisodeItem(itemId)
+                const show = library[libId]!
+                return (
+                  <EpisodeListCard
+                    key={itemId}
+                    show={show}
+                    episodeKey={episodeKey}
+                    playCount={plays}
+                    ratingSystem={ratingSystem}
+                    onNavigate={() => navigate(`/detail/${show.mediaType}/${show.tmdbId}`, { state: { backLabel: 'List' } })}
+                    onRemove={isSmart ? undefined : () => handleRemove(itemId)}
+                  />
+                )
+              }
+              // Library-backed items pass their live entry; a standalone item passes a
+              // synthesized one. MediaCard reads watch state from the store rather than
+              // the prop, so a standalone item correctly shows no status or rating.
+              const entry = resolveEntry(itemId)!
               return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  ref={rowVirtualizer.measureElement}
-                  style={{
-                    position: 'absolute',
-                    top: virtualRow.start - scrollMargin,
-                    left: 0,
-                    right: 0,
-                    display: 'grid',
-                    gridTemplateColumns: `repeat(${colCount}, ${CARD_WIDTH}px)`,
-                    justifyContent: 'start',
-                    columnGap: GAP,
-                    rowGap: 0,
-                    paddingBottom: GAP,
-                  }}
-                >
-                  {rowIds.map((itemId) => {
-                    if (isEpisodeItem(itemId)) {
-                      const { libId, episodeKey } = parseEpisodeItem(itemId)
-                      const show = library[libId]!
-                      return (
-                        <EpisodeListCard
-                          key={itemId}
-                          show={show}
-                          episodeKey={episodeKey}
-                          playCount={playCounts.get(itemId) ?? 0}
-                          ratingSystem={ratingSystem}
-                          onNavigate={() => navigate(`/detail/${show.mediaType}/${show.tmdbId}`, { state: { backLabel: 'List' } })}
-                          onRemove={isSmart ? undefined : () => handleRemove(itemId)}
-                        />
-                      )
-                    }
-                    // Library-backed items pass their live entry; a standalone
-                    // item passes a synthesized one. MediaCard reads watch state
-                    // from the store rather than the prop, so a standalone item
-                    // correctly shows no status, rating or play badge.
-                    const entry = resolveEntry(itemId)!
-                    return (
-                      <MediaCard
-                        key={itemId}
-                        entry={entry}
-                        backLabel="List"
-                        width={CARD_WIDTH}
-                        playCount={playCounts.get(itemId) ?? 0}
-                        showReview
-                        onRemove={isSmart ? undefined : () => handleRemove(itemId)}
-                        removeLabel="Remove from list"
-                      />
-                    )
-                  })}
-                </div>
+                <MediaCard
+                  key={itemId}
+                  entry={entry}
+                  backLabel="List"
+                  playCount={entry.mediaType === 'movie' ? plays : undefined}   // a show's plays are its episodes
+                  showReview
+                  onRemove={isSmart ? undefined : () => handleRemove(itemId)}
+                  removeLabel="Remove from list"
+                />
               )
-            })}
-          </div>
+            }}
+          </PosterGrid>
           {pagedItemIds.length < visibleItemIds.length && (
             <div className="flex justify-center pt-2 pb-4">
               <Button variant="outline" onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}>
@@ -520,10 +432,10 @@ export function ListDetail() {
 }
 
 interface EpisodeListCardProps {
-  show: ReturnType<typeof useStore.getState>['library'][string]
+  show: LibraryEntry
   episodeKey: string
   playCount: number
-  ratingSystem: '10star' | '5star'
+  ratingSystem: RatingSystem
   onNavigate: () => void
   onRemove?: () => void
 }
@@ -531,8 +443,7 @@ interface EpisodeListCardProps {
 function EpisodeListCard({ show, episodeKey, playCount, ratingSystem, onNavigate, onRemove }: EpisodeListCardProps) {
   const [imgLoaded, setImgLoaded] = useState(false)
   const imgSrc = posterUrl(show.posterPath, 'w300')
-  const [sNum, eNum] = episodeKey.split(':')
-  const epLabel = `S${sNum}E${eNum}`
+  const epLabel = episodeLabel(episodeKey)
 
   const progress = show.tvProgress?.[episodeKey] ?? null
   const watched = progress?.watchedAt ? fmtDate(progress.watchedAt, 'MMM d, yyyy') : null
@@ -544,15 +455,13 @@ function EpisodeListCard({ show, episodeKey, playCount, ratingSystem, onNavigate
     <div
       className="group relative rounded-lg cursor-pointer focus-within:ring-2 focus-within:ring-ring"
       onClick={onNavigate}
-      role="article"
-      aria-label={`${show.title} ${epLabel}`}
     >
       <div className="relative w-full aspect-[2/3] rounded-lg overflow-hidden bg-secondary ring-1 ring-border/40 group-hover:ring-primary/50 transition-all duration-200">
-        {!imgLoaded && <div className="absolute inset-0 skeleton" />}
+        {imgSrc && !imgLoaded && <div className="absolute inset-0 skeleton" />}
         {imgSrc ? (
           <img
             src={imgSrc}
-            alt={show.title}
+            alt=""
             className={cn(
               'absolute inset-0 w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
               imgLoaded ? 'opacity-100' : 'opacity-0'
@@ -572,15 +481,15 @@ function EpisodeListCard({ show, episodeKey, playCount, ratingSystem, onNavigate
           <span className="text-[10px] font-mono text-white font-medium">{epLabel}</span>
         </div>
 
-        {/* Remove button - top right (hover) */}
+        {/* Remove button - top right (hover or focus) */}
         {onRemove && (
-          <div className="absolute top-1.5 right-1.5 z-20 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="absolute top-1.5 right-1.5 z-20 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <Button
               size="icon-sm"
               variant="ghost"
               className="h-6 w-6 bg-black/50 hover:bg-destructive/80 text-white rounded-md"
               onClick={(e) => { e.stopPropagation(); onRemove() }}
-              aria-label="Remove from list"
+              aria-label={`Remove ${show.title} ${epLabel} from list`}
             >
               <Trash2 className="h-3 w-3" />
             </Button>
@@ -619,7 +528,10 @@ function EpisodeListCard({ show, episodeKey, playCount, ratingSystem, onNavigate
               {fmtRating(epRating, ratingSystem)}
             </span>
           )}
-          <p className="text-[11px] font-semibold text-white line-clamp-2 leading-tight">{show.title}</p>
+          {/* A click on it reaches the card, which opens the show. */}
+          <button className="block text-[11px] font-semibold text-white text-left leading-tight cursor-pointer">
+            <span className="line-clamp-2">{show.title}</span>
+          </button>
           <p className="text-[10px] text-white/70 leading-tight truncate mt-0.5">
             {watched ? `Watched ${watched}` : 'Unwatched'}
           </p>
@@ -664,6 +576,7 @@ function CollapsibleDescription({ description }: { description: string }) {
       {overflows && (
         <button
           onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
           className="text-xs text-primary mt-1.5 hover:underline cursor-pointer"
         >
           {expanded ? 'See less' : 'See more'}
@@ -673,7 +586,7 @@ function CollapsibleDescription({ description }: { description: string }) {
   )
 }
 
-function RuleSummary({ rules }: { rules: NonNullable<ReturnType<typeof useStore.getState>['lists'][number]['rules']> }) {
+function RuleSummary({ rules }: { rules: ListRules }) {
   if (rules.rules.length === 0) {
     return (
       <p className="text-xs text-muted-foreground mt-2 italic">
@@ -693,16 +606,15 @@ function RuleSummary({ rules }: { rules: NonNullable<ReturnType<typeof useStore.
       {rules.rules.map((r, i) => {
         const meta = FIELD_META[r.field]
         const op = OPERATOR_LABEL[r.operator]
-        let display: string
-        if (r.operator === 'is_set' || r.operator === 'is_not_set' || r.operator === 'is_true' || r.operator === 'is_false') {
-          display = op
-        } else if (r.operator === 'between') {
-          display = `${op} ${r.value ?? '?'}-${r.value2 ?? '?'}`
-        } else if (r.operator === 'in' || r.operator === 'not_in') {
-          display = `${op} ${(r.values ?? []).join(', ') || '?'}`
-        } else {
-          display = `${op} ${r.value ?? '?'}`
-        }
+        // The stored value is an id ("in_progress", 28); show the name the editor shows.
+        const name = (v: ListRule['value']): string =>
+          meta?.selectOptions?.find((o) => o.value === String(v))?.label
+          ?? (meta?.valueKind === 'genre' ? GENRE_NAMES[Number(v)] : undefined)
+          ?? String(v ?? '?')
+        let display = op
+        if (r.operator === 'between') display = `${op} ${name(r.value)}-${name(r.value2)}`
+        else if (r.operator === 'in' || r.operator === 'not_in') display = `${op} ${(r.values ?? []).map(name).join(', ') || '?'}`
+        else if (!['is_set', 'is_not_set', 'is_true', 'is_false'].includes(r.operator)) display = `${op} ${name(r.value)}`
         return (
           <span key={r.id} className="inline-flex items-center gap-1">
             <Badge variant="outline" className="text-[10px] py-0">

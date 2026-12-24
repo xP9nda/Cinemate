@@ -1,20 +1,23 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Grid, List, ArrowUp, ArrowDown, Search, Trash2, Edit2, MoreHorizontal, BookOpen, Star, Filter, ArrowUpDown, RotateCcw, Undo2
 } from 'lucide-react'
 import { useStore } from '../lib/store'
-import type { MediaTarget } from '../lib/mediaActions'
-import { aggregateEntryStats, entryTimeRemaining, entryEpisodesRemaining, entryLastWatchedAt } from '../lib/mediaStats'
-import { cn, posterUrl, fmtDate, fmtRating, statusLabel, statusColor, mediaLabel, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
+import {
+  aggregateEntryStats, entryTimeRemaining, entryEpisodesRemaining, entryLastWatchedAt, isRewatching, watchedEpisodeCount
+} from '../lib/mediaStats'
+import { playsOf } from '../lib/plays'
+import { cn, posterUrl, fmtDate, fmtRating, statusLabel, statusColor, mediaLabel, readChoice, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Badge } from '../components/ui/badge'
 import { EmptyState } from '../components/shared/EmptyState'
 import { MediaEditSheet } from '../components/shared/MediaEditSheet'
-import { useVirtualizer } from '@tanstack/react-virtual'
 import { MediaCard } from '../components/shared/MediaCard'
+import { PosterGrid } from '../components/shared/PosterGrid'
+import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { ContinueWatchingCard } from '../components/shared/ContinueWatchingCard'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { MediaStatsBar } from '../components/shared/MediaStatsBar'
@@ -24,7 +27,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger
 } from '../components/ui/dropdown-menu'
 import { toast } from 'sonner'
-import type { LibraryEntry, WatchStatus } from '../types'
+import type { LibraryEntry, RatingSystem, WatchStatus } from '../types'
 
 // 'rewatching' is a derived view (entries with an active rewatch boundary), not a
 // stored WatchStatus, so it lives alongside the real statuses as a virtual tab.
@@ -39,28 +42,7 @@ const STATUS_TABS: { value: LibTab; label: string }[] = [
   { value: 'dropped', label: 'Dropped' }
 ]
 
-const TAB_VALUES: LibTab[] = ['all', 'watched', 'watchlist', 'in_progress', 'dropped', 'rewatching']
-
-// A rewatch is "in progress" while its boundary is set and the show hasn't been
-// fully re-watched back to 'watched'.
-function isRewatching(e: LibraryEntry): boolean {
-  return e.rewatchStartedAt != null && e.status === 'in_progress'
-}
-
-// A media reference carrying the entry's metadata, for actions that go through the
-// MediaActions store layer (which never creates a metadata-poor entry).
-function entryToTarget(e: LibraryEntry): MediaTarget {
-  return {
-    mediaType: e.mediaType,
-    tmdbId: e.tmdbId,
-    title: e.title,
-    posterPath: e.posterPath,
-    backdropPath: e.backdropPath ?? null,
-    releaseYear: e.releaseYear,
-    genreIds: e.genreIds,
-    runtime: e.runtime ?? null,
-  }
-}
+const TAB_VALUES = STATUS_TABS.map((t) => t.value)
 
 type SortKey = 'title' | 'rating' | 'year' | 'addedDate' | 'watchedDate' | 'timeRemaining' | 'episodesRemaining'
 type MediaFilter = 'all' | 'movie' | 'tv' | 'anime'
@@ -87,14 +69,9 @@ const TAB_DEFAULT_SORT: Record<LibTab, SortKey> = {
   rewatching: 'watchedDate',
 }
 
-function readLS<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-  const v = localStorage.getItem(key)
-  return (v && (allowed as readonly string[]).includes(v)) ? (v as T) : fallback
-}
-
 function sortLSKey(tab: LibTab) { return `${LS.sort}-${tab}` }
 function readTabSort(tab: LibTab) {
-  return readLS<SortKey>(sortLSKey(tab), SORT_KEYS, TAB_DEFAULT_SORT[tab])
+  return readChoice(sortLSKey(tab), SORT_KEYS, TAB_DEFAULT_SORT[tab])
 }
 
 export function Library() {
@@ -106,41 +83,29 @@ export function Library() {
   const undoRewatch = useStore(s => s.undoRewatch)
   const undropMedia = useStore(s => s.undropMedia)
   const reconcileAiredSinceWatched = useStore(s => s.reconcileAiredSinceWatched)
-  const initialTab = (TAB_VALUES.includes(searchParams.get('tab') as LibTab) ? searchParams.get('tab') as LibTab : null) ??
-    readLS<LibTab>(LS.tab, TAB_VALUES, 'all')
-  const [tab, setTab] = useState<LibTab>(initialTab)
+  const [tab, setTab] = useState<LibTab>(() => {
+    const linked = searchParams.get('tab') as LibTab
+    return TAB_VALUES.includes(linked) ? linked : readChoice(LS.tab, TAB_VALUES, 'all')
+  })
   const [search, setSearch] = useState(() => localStorage.getItem(LS.search) ?? '')
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>(
-    () => readLS<MediaFilter>(LS.media, ['all', 'movie', 'tv', 'anime'], 'all')
+    () => readChoice(LS.media, ['all', 'movie', 'tv', 'anime'], 'all')
   )
-  const [sort, setSort] = useState<SortKey>(() => readTabSort(initialTab))
+  const [sort, setSort] = useState<SortKey>(() => readTabSort(tab))
   const [sortDir, setSortDir] = useState<SortDir>(
-    () => readLS<SortDir>(LS.sortDir, ['asc', 'desc'], 'desc')
+    () => readChoice(LS.sortDir, ['asc', 'desc'], 'desc')
   )
   const [view, setView] = useState<ViewMode>(
-    () => readLS<ViewMode>(LS.view, ['grid', 'list'], 'grid')
+    () => readChoice(LS.view, ['grid', 'list'], 'grid')
   )
   const [editEntry, setEditEntry] = useState<LibraryEntry | null>(null)
+  const [removing, setRemoving] = useState<LibraryEntry | null>(null)
+  const removingPlays = useStore(s => removing ? playsOf(s.watchHistory, removing.id).length : 0)
   const [page, setPage] = useState(1)
   const PAGE_SIZE = resolvePageSize(settings.pagination?.library, DEFAULT_PAGINATION.library)
 
-  // Virtual grid refs
   const scrollRef = useRef<HTMLDivElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const [colCount, setColCount] = useState(4)
   const CARD_WIDTH = 160
-  const GAP = 12
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width
-      setColCount(Math.max(1, Math.floor((w + GAP) / (CARD_WIDTH + GAP))))
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
 
   useEffect(() => { localStorage.setItem(LS.tab, tab) }, [tab])
   // The Watched and In Progress tabs are where a revived show appears (or vanishes
@@ -162,7 +127,7 @@ export function Library() {
     if (tab === 'rewatching') entries = entries.filter(isRewatching)
     else if (tab !== 'all') entries = entries.filter((e) => e.status === tab)
     // In Progress mirrors Home's Continue Watching: TV/anime only (movies don't have episodic progress)
-    if (tab === 'in_progress') entries = entries.filter((e) => e.mediaType === 'tv' || e.mediaType === 'anime')
+    if (tab === 'in_progress') entries = entries.filter((e) => e.mediaType !== 'movie')
     if (mediaFilter !== 'all') entries = entries.filter((e) => e.mediaType === mediaFilter)
     return entries
   }, [library, tab, mediaFilter])
@@ -213,33 +178,26 @@ export function Library() {
   const paged = filtered.slice(0, page * PAGE_SIZE)
   const hasMore = paged.length < filtered.length
 
-  // For grid view: virtualise rows. List view keeps paged rendering (rows are cheap).
-  const gridRowCount = Math.ceil(paged.length / colCount)
-  const gridVirtualizer = useVirtualizer({
-    count: gridRowCount,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => Math.round(CARD_WIDTH * 1.5),
-    gap: GAP,
-    overscan: 3,
-  })
-
-  // Remeasure when column count changes (items reflow)
-  useEffect(() => { gridVirtualizer.measure() }, [colCount])
-  // Scroll to top when filters change
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [tab, search, mediaFilter, sort, sortDir, view])
+  // Another view of the library starts from the top.
+  useEffect(() => {
+    setPage(1)
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [tab, search, mediaFilter, sort, sortDir, view])
 
   // Stable callbacks so MediaCard's memo isn't broken every render
-  const handleDelete = useCallback(async (entry: LibraryEntry) => {
+  const askDelete = useCallback((entry: LibraryEntry) => setRemoving(entry), [])
+  const handleDelete = async (entry: LibraryEntry) => {
+    setRemoving(null)
     await removeLibraryEntry(entry.id)
     toast.success(`Removed ${entry.title}`)
-  }, [removeLibraryEntry])
+  }
   const handleEdit = useCallback((entry: LibraryEntry) => setEditEntry(entry), [])
   const handleUndoRewatch = useCallback(async (entry: LibraryEntry) => {
-    await undoRewatch(entryToTarget(entry))
+    await undoRewatch(entry)
     toast.success(`Stopped rewatching ${entry.title}`)
   }, [undoRewatch])
   const handleUndrop = useCallback(async (entry: LibraryEntry) => {
-    await undropMedia(entryToTarget(entry))
+    await undropMedia(entry)
     toast.success(`${entry.title} restored`)
   }, [undropMedia])
 
@@ -247,10 +205,7 @@ export function Library() {
     const result = { all: 0, watched: 0, watchlist: 0, in_progress: 0, dropped: 0, rewatching: 0 }
     for (const e of Object.values(library)) {
       result.all++
-      if (e.status === 'watched') result.watched++
-      else if (e.status === 'watchlist') result.watchlist++
-      else if (e.status === 'in_progress') result.in_progress++
-      else if (e.status === 'dropped') result.dropped++
+      if (e.status !== 'in_progress' || e.mediaType !== 'movie') result[e.status]++   // as the tab lists them
       if (isRewatching(e)) result.rewatching++
     }
     return result
@@ -272,7 +227,7 @@ export function Library() {
             />
           </div>
           <Select value={mediaFilter} onValueChange={(v) => setMediaFilter(v as typeof mediaFilter)}>
-            <SelectTrigger className="h-8 w-32 text-xs">
+            <SelectTrigger className="h-8 w-32 text-xs" aria-label="Media type">
               <Filter className="h-3 w-3 mr-1 opacity-60" />
               <SelectValue />
             </SelectTrigger>
@@ -284,7 +239,7 @@ export function Library() {
             </SelectContent>
           </Select>
           <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
-            <SelectTrigger className="h-8 w-40 text-xs">
+            <SelectTrigger className="h-8 w-40 text-xs" aria-label="Sort by">
               <ArrowUpDown className="h-3 w-3 mr-1 opacity-60" />
               <SelectValue />
             </SelectTrigger>
@@ -314,10 +269,10 @@ export function Library() {
             </Tooltip>
             {tab !== 'in_progress' && (
               <>
-                <Button size="icon-sm" variant={view === 'grid' ? 'default' : 'ghost'} onClick={() => setView('grid')} aria-label="Grid view">
+                <Button size="icon-sm" variant={view === 'grid' ? 'default' : 'ghost'} onClick={() => setView('grid')} aria-label="Grid view" aria-pressed={view === 'grid'}>
                   <Grid className="h-3.5 w-3.5" />
                 </Button>
-                <Button size="icon-sm" variant={view === 'list' ? 'default' : 'ghost'} onClick={() => setView('list')} aria-label="List view">
+                <Button size="icon-sm" variant={view === 'list' ? 'default' : 'ghost'} onClick={() => setView('list')} aria-label="List view" aria-pressed={view === 'list'}>
                   <List className="h-3.5 w-3.5" />
                 </Button>
               </>
@@ -329,7 +284,8 @@ export function Library() {
           {STATUS_TABS.map(({ value, label }) => (
             <button
               key={value}
-              onClick={() => { setTab(value); setSort(readTabSort(value)); setPage(1) }}
+              onClick={() => { setTab(value); setSort(readTabSort(value)) }}
+              aria-pressed={tab === value}
               className={cn(
                 'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm whitespace-nowrap transition-colors cursor-pointer flex-shrink-0',
                 tab === value
@@ -338,7 +294,7 @@ export function Library() {
               )}
             >
               {label}
-              <span className="text-xs opacity-60">{counts[value as keyof typeof counts]}</span>
+              <span className="text-xs opacity-60">{counts[value]}</span>
             </button>
           ))}
         </ScrollableRow>
@@ -349,7 +305,7 @@ export function Library() {
       </div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden">
-        <div ref={containerRef} className="p-4 w-full min-w-0 box-border">
+        <div className="p-4 w-full min-w-0 box-border">
           {filtered.length === 0 ? (
             <EmptyState
               icon={BookOpen}
@@ -361,60 +317,27 @@ export function Library() {
                 : 'Start tracking by searching for movies and TV shows.'}
             />
           ) : (view === 'grid' || tab === 'in_progress') ? (
-            <div className="space-y-4">
-              <div style={{ height: gridVirtualizer.getTotalSize(), position: 'relative' }}>
-                {gridVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const startIdx = virtualRow.index * colCount
-                  const rowEntries = paged.slice(startIdx, startIdx + colCount)
-                  return (
-                    <div
-                      key={virtualRow.key}
-                      data-index={virtualRow.index}
-                      ref={gridVirtualizer.measureElement}
-                      style={{
-                        position: 'absolute',
-                        top: virtualRow.start,
-                        left: 0,
-                        right: 0,
-                        display: 'grid',
-                        gridTemplateColumns: `repeat(${colCount}, ${CARD_WIDTH}px)`,
-                        gap: GAP,
-                      }}
-                    >
-                      {rowEntries.map((entry) => (
-                        tab === 'in_progress' ? (
-                          <ContinueWatchingCard
-                            key={entry.id}
-                            entry={entry}
-                            onNavigate={(path, extraState) => navigate(path, { state: { backLabel: 'Library', ...extraState } })}
-                            width={CARD_WIDTH}
-                          />
-                        ) : (
-                          <MediaCard
-                            key={entry.id}
-                            entry={entry}
-                            backLabel="Library"
-                            onEdit={handleEdit}
-                            onDelete={handleDelete}
-                            onUndoRewatch={tab === 'rewatching' ? handleUndoRewatch : undefined}
-                            onUndrop={tab === 'dropped' ? handleUndrop : undefined}
-                            width={CARD_WIDTH}
-                            showDates
-                          />
-                        )
-                      ))}
-                    </div>
-                  )
-                })}
-              </div>
-              {hasMore && (
-                <div className="flex justify-center pt-2 pb-2">
-                  <Button variant="outline" onClick={() => setPage((p) => p + 1)}>
-                    Load More ({filtered.length - paged.length} remaining)
-                  </Button>
-                </div>
+            <PosterGrid items={paged} cardWidth={CARD_WIDTH}>
+              {(entry) => tab === 'in_progress' ? (
+                <ContinueWatchingCard
+                  key={entry.id}
+                  entry={entry}
+                  onNavigate={(path, extraState) => navigate(path, { state: { backLabel: 'Library', ...extraState } })}
+                  width={CARD_WIDTH}
+                />
+              ) : (
+                <MediaCard
+                  key={entry.id}
+                  entry={entry}
+                  backLabel="Library"
+                  onEdit={handleEdit}
+                  onDelete={askDelete}
+                  onUndoRewatch={tab === 'rewatching' ? handleUndoRewatch : undefined}
+                  onUndrop={tab === 'dropped' ? handleUndrop : undefined}
+                  showDates
+                />
               )}
-            </div>
+            </PosterGrid>
           ) : (
             <div className="space-y-1.5 w-full min-w-0">
               {paged.map((entry) => (
@@ -424,33 +347,46 @@ export function Library() {
                   ratingSystem={settings.ratingSystem}
                   onNavigate={() => navigate(`/detail/${entry.mediaType}/${entry.tmdbId}`, { state: { backLabel: 'Library' } })}
                   onEdit={() => setEditEntry(entry)}
-                  onDelete={() => handleDelete(entry)}
+                  onDelete={() => setRemoving(entry)}
                   onUndoRewatch={tab === 'rewatching' ? () => handleUndoRewatch(entry) : undefined}
                   onUndrop={tab === 'dropped' ? () => handleUndrop(entry) : undefined}
                 />
               ))}
-              {hasMore && (
-                <div className="flex justify-center pt-6">
-                  <Button variant="outline" onClick={() => setPage((p) => p + 1)}>
-                    Load More ({filtered.length - paged.length} remaining)
-                  </Button>
-                </div>
-              )}
+            </div>
+          )}
+          {hasMore && (
+            <div className="flex justify-center pt-6">
+              <Button variant="outline" onClick={() => setPage((p) => p + 1)}>
+                Load More ({filtered.length - paged.length} remaining)
+              </Button>
             </div>
           )}
         </div>
       </div>
 
+      {removing && (
+        <ConfirmDialog
+          open
+          title={`Remove ${removing.title}?`}
+          action="Remove"
+          destructive
+          onConfirm={() => { void handleDelete(removing) }}
+          onClose={() => setRemoving(null)}
+        >
+          It is removed from your library together with its ratings, its notes and {removingPlays === 1 ? '1 logged play' : `${removingPlays} logged plays`}. This cannot be undone.
+        </ConfirmDialog>
+      )}
+
       {editEntry && (
-        <MediaEditSheet open={!!editEntry} onClose={() => setEditEntry(null)} entry={editEntry} />
+        <MediaEditSheet open onClose={() => setEditEntry(null)} entry={editEntry} />
       )}
     </div>
   )
 }
 
-interface CardProps {
+interface ListRowProps {
   entry: LibraryEntry
-  ratingSystem: string
+  ratingSystem: RatingSystem
   onNavigate: () => void
   onEdit: () => void
   onDelete: () => void
@@ -458,32 +394,29 @@ interface CardProps {
   onUndrop?: () => void
 }
 
-function ListRow({ entry, ratingSystem, onNavigate, onEdit, onDelete, onUndoRewatch, onUndrop }: CardProps) {
+function ListRow({ entry, ratingSystem, onNavigate, onEdit, onDelete, onUndoRewatch, onUndrop }: ListRowProps) {
   const imgSrc = posterUrl(entry.posterPath, 'w92')
-  const watchedEps = entry.tvProgress
-    ? Object.values(entry.tvProgress).filter((v) => v.watchedAt).length
-    : null
 
   return (
     <div
       className="flex items-center gap-3 p-3 rounded-lg bg-card border border-border/40 hover:border-border transition-colors cursor-pointer"
       onClick={onNavigate}
-      role="article"
     >
       <div className="h-16 w-11 rounded overflow-hidden flex-shrink-0 bg-secondary">
         {imgSrc ? (
-          <img src={imgSrc} alt={entry.title} className="w-full h-full object-cover" loading="lazy" />
+          <img src={imgSrc} alt="" className="w-full h-full object-cover" loading="lazy" />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">?</div>
         )}
       </div>
 
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium truncate">{entry.title}</p>
+        {/* A click on it reaches the row, which opens the title. */}
+        <button className="block max-w-full truncate text-sm font-medium text-left cursor-pointer">{entry.title}</button>
         <div className="flex items-center gap-2 mt-0.5 flex-wrap">
           <Badge variant="outline" className="text-[10px] px-1.5">{mediaLabel(entry.mediaType)}</Badge>
           {entry.releaseYear && <span className="text-xs text-muted-foreground">{entry.releaseYear}</span>}
-          {watchedEps !== null && <span className="text-xs text-muted-foreground">{watchedEps} ep watched</span>}
+          {entry.tvProgress && <span className="text-xs text-muted-foreground">{watchedEpisodeCount(entry)} ep watched</span>}
         </div>
         <div className="flex items-center gap-3 mt-1 flex-wrap">
           <span className="text-[11px] text-muted-foreground">Added {fmtDate(entry.addedDate, 'MMM d, yyyy')}</span>
@@ -498,12 +431,12 @@ function ListRow({ entry, ratingSystem, onNavigate, onEdit, onDelete, onUndoRewa
         {entry.userRating != null && (
           <span className="flex items-center gap-0.5 text-xs text-warning font-medium">
             <Star className="h-3 w-3 fill-warning" />
-            {fmtRating(entry.userRating, ratingSystem as '10star' | '5star')}
+            {fmtRating(entry.userRating, ratingSystem)}
           </span>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-            <Button size="icon-sm" variant="ghost" aria-label="More options">
+            <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${entry.title}`}>
               <MoreHorizontal className="h-3.5 w-3.5" />
             </Button>
           </DropdownMenuTrigger>

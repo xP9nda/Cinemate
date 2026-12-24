@@ -1,14 +1,14 @@
 import { useState } from 'react'
-import { X, Loader2, CalendarIcon } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useStore } from '../../lib/store'
-import { uid } from '../../lib/utils'
+import { dayKey, parseDateMs, uid } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { Textarea } from '../ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { DialogFooter } from '../ui/dialog'
-import { DateTimePicker } from '../ui/date-time-picker'
+import { DatePicker } from '../ui/date-picker'
 import { toast } from 'sonner'
 import type { CollectionEntry, CollectionFormat, MediaType } from '../../types'
 
@@ -47,9 +47,10 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
   const [title, setTitle] = useState(existing?.title ?? initial?.title ?? '')
   const [format, setFormat] = useState<CollectionFormat>(existing?.format ?? 'blu-ray')
   const [mediaType, setMediaType] = useState<MediaType>(existing?.mediaType ?? initial?.mediaType ?? 'movie')
-  const [purchasedDate, setPurchasedDate] = useState<Date | null>(
-    existing?.purchasedDate ? new Date(existing.purchasedDate) : null
-  )
+  const [purchasedDate, setPurchasedDate] = useState(() => {
+    const at = parseDateMs(existing?.purchasedDate)
+    return at === null ? '' : dayKey(at)
+  })
   const [notes, setNotes] = useState(existing?.notes ?? '')
   const [saving, setSaving] = useState(false)
 
@@ -66,7 +67,7 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
         posterPath: existing?.posterPath ?? initial?.posterPath ?? null,
         mediaType,
         format,
-        purchasedDate: purchasedDate ? purchasedDate.toISOString().split('T')[0] : null,
+        purchasedDate: purchasedDate || null,
         addedDate: existing?.addedDate ?? Date.now(),
         notes
       }
@@ -89,9 +90,9 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label>Format</Label>
+          <Label htmlFor="col-format">Format</Label>
           <Select value={format} onValueChange={(v) => setFormat(v as CollectionFormat)}>
-            <SelectTrigger className="h-9">
+            <SelectTrigger id="col-format" className="h-9">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -102,9 +103,9 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Type</Label>
+          <Label htmlFor="col-type">Type</Label>
           <Select value={mediaType} onValueChange={(v) => setMediaType(v as MediaType)}>
-            <SelectTrigger className="h-9">
+            <SelectTrigger id="col-type" className="h-9">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -118,31 +119,7 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
 
       <div className="space-y-1.5">
         <Label>Date Purchased <span className="text-muted-foreground font-normal">(optional)</span></Label>
-        {purchasedDate !== null ? (
-          <div className="flex gap-2 items-center">
-            <DateTimePicker value={purchasedDate} onChange={setPurchasedDate} allowFuture className="flex-1 h-9 text-sm" />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="h-9 w-9 flex-shrink-0 text-muted-foreground hover:text-foreground"
-              onClick={() => setPurchasedDate(null)}
-              aria-label="Clear date"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full justify-start text-muted-foreground font-normal gap-2 h-9"
-            onClick={() => setPurchasedDate(new Date())}
-          >
-            <CalendarIcon className="h-4 w-4 opacity-60" />
-            Pick a date
-          </Button>
-        )}
+        <DatePicker value={purchasedDate} onChange={setPurchasedDate} placeholder="Pick a date" className="h-9 w-full text-sm" />
       </div>
 
       <div className="space-y-1.5">
