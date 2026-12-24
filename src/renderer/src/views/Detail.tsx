@@ -707,6 +707,7 @@ export function Detail() {
               <CastRow
                 key={castTab}
                 members={cast[castTab]}
+                titleId={libId}
                 blurEpisodeCounts={settings.spoilerProtection.actorEpisodeCounts}
                 onSelect={(personId) => navigate(`/person/${personId}`, { state: { backLabel: title } })}
               />

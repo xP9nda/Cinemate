@@ -1116,6 +1116,7 @@ const CACHE_CATEGORIES: { key: CacheCategory; label: string; color: string; text
   { key: 'search',    label: 'Search results',    color: 'bg-info',                textColor: 'text-info' },
   { key: 'discovery', label: 'Discovery',         color: 'bg-warning',             textColor: 'text-warning' },
   { key: 'person',    label: 'People',            color: 'bg-success',             textColor: 'text-success' },
+  { key: 'library',   label: 'Your titles',       color: 'bg-success/50',          textColor: 'text-success' },
   { key: 'genre',     label: 'Genre lists',       color: 'bg-muted-foreground/60', textColor: 'text-muted-foreground' },
 ]
 

@@ -270,7 +270,7 @@ type StoredCacheEntry = { key: string; data: unknown; fetchedAt: number; ttl: nu
 type CacheEntry = StoredCacheEntry & { bytes?: number }
 const _cache = new Map<string, CacheEntry>()
 
-export type CacheCategory = 'search' | 'detail' | 'season' | 'genre' | 'person' | 'discovery'
+export type CacheCategory = 'search' | 'detail' | 'season' | 'genre' | 'person' | 'discovery' | 'library'
 
 // Where each kind of response lives: a folder of files, or one shared file.
 const CACHE_PLACES: Record<CacheCategory, string> = {
@@ -280,6 +280,7 @@ const CACHE_PLACES: Record<CacheCategory, string> = {
   genre: 'cache/genres.json',
   person: 'cache/person',
   discovery: 'cache/discovery.json',
+  library: 'cache/library',   // what is kept about all titles of the user together; pruneCache leaves it alone
 }
 const CACHE_CATEGORIES = Object.keys(CACHE_PLACES) as CacheCategory[]
 const SHARED_CACHE_FILES = Object.values(CACHE_PLACES).filter((p) => p.endsWith('.json'))
@@ -301,6 +302,7 @@ function cacheKeyToFile(key: string): string {
   if (p) return `cache/person/${p[1]}.json`
   if (path.startsWith('/genre/')) return CACHE_PLACES.genre
   if (path.startsWith('/search/')) return CACHE_PLACES.search
+  if (path.startsWith('/library/')) return `cache${path}.json`
   return CACHE_PLACES.discovery
 }
 
@@ -490,6 +492,7 @@ function labelForCacheEntry(
   if (path.startsWith('/person/')) return { label: String(d.name ?? path), sublabel: 'Person' }
   if (path.startsWith('/genre/')) return { label: path.includes('movie') ? 'Movie Genres' : 'TV Genres' }
   if (path === '/watch/providers/regions') return { label: 'Countries' }
+  if (path === '/library/people') return { label: 'Cast and directors', sublabel: 'Of every title you have seen' }
 
   if (path.startsWith('/trending/')) {
     const [, , type, period] = path.split('/')

@@ -17,6 +17,7 @@ import { ScrollArea } from '../components/ui/scroll-area'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { EmptyState } from '../components/shared/EmptyState'
 import { TabButtons } from '../components/shared/TabButtons'
+import { PeopleStats } from '../components/shared/PeopleStats'
 import {
   BarChart2, BarChart3, Star, Clock, Film, Tv, ArrowRight, Repeat2,
   CalendarDays, Timer, Activity, Sparkles, TrendingUp, PieChart as PieChartIcon,
@@ -83,7 +84,7 @@ function parseCellDate(dateStr: string): Date {
 }
 
 /** A choice that is remembered between visits. */
-function useSavedChoice<T extends string>(key: string, allowed: readonly T[], fallback: T) {
+export function useSavedChoice<T extends string>(key: string, allowed: readonly T[], fallback: T) {
   const [value, setValue] = useState(() => readChoice(key, allowed, fallback))
   const choose = (v: T) => {
     localStorage.setItem(key, v)
@@ -960,6 +961,8 @@ export function Stats() {
           )}
         </div>
 
+        <PeopleStats titles={titles} />
+
         {/* Top rated */}
         {rated.some(r => r.kind !== 'seasons') && (
           <Card>
@@ -1278,7 +1281,7 @@ function StatBox({
   )
 }
 
-function ChartCardHeader({
+export function ChartCardHeader({
   icon: Icon,
   title,
   subtitle,
@@ -1323,7 +1326,7 @@ function SeeMoreButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-function MetricBadge({
+export function MetricBadge({
   tone, icon: Icon, iconFilled = false, children
 }: {
   tone: StatTone
@@ -1344,7 +1347,7 @@ function MetricBadge({
   )
 }
 
-function RankBadge({ rank }: { rank: number }) {
+export function RankBadge({ rank }: { rank: number }) {
   if (rank < 3) {
     return (
       <span className={cn(

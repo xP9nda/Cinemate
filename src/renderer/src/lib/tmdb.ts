@@ -324,6 +324,23 @@ export async function getTVBasic(id: number): Promise<TVBasic> {
   return full ?? apiFetch(`/tv/${id}`, {}, TTL.detail)
 }
 
+export type TitleCredits = Pick<TMDbMovie, 'credits'> & Pick<TMDbTV, 'aggregate_credits' | 'created_by'>
+
+/**
+ * Who made a title and who is in it, or null when TMDb no longer has it. A show's plain
+ * credits name only the cast of its latest season. An answer from TMDb isn't cached here:
+ * it would replace the full record.
+ */
+export async function getTitleCredits(type: 'movie' | 'tv', id: number): Promise<TitleCredits | null> {
+  const movie = type === 'movie'
+  const full = await getCache<TitleCredits>(cacheKeyFor(`/${type}/${id}`, movie ? movieExtras() : tvExtras()))
+  return full ?? apiFetch<TitleCredits>(`/${type}/${id}`, { append_to_response: movie ? 'credits' : 'aggregate_credits' })
+    .catch((err) => {
+      if (err instanceof TMDbError && err.status === 404) return null
+      throw err
+    })
+}
+
 export async function searchMoviesWithYear(query: string, year?: number): Promise<{ results: TMDbSearchResult[] }> {
   const params: Record<string, string | number> = { query }
   if (year) params.year = year

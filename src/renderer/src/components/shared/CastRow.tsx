@@ -1,9 +1,11 @@
 import { useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useSeenIn } from '../../lib/people'
 import { profileUrl } from '../../lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ScrollableRow } from './ScrollableRow'
 import { SpoilerText } from './SpoilerText'
+import type { LibraryEntry } from '../../types'
 
 export interface CastMember {
   id: number
@@ -28,12 +30,14 @@ const VIRTUALIZE_THRESHOLD = 60
 
 interface CastRowProps {
   members: CastMember[]
+  titleId: string   // library id of the title they are the cast of
   blurEpisodeCounts: boolean
   onSelect: (id: number) => void
 }
 
-function CastCard({ member, blurEpisodeCounts, onSelect }: {
+function CastCard({ member, seenIn, blurEpisodeCounts, onSelect }: {
   member: CastMember
+  seenIn?: LibraryEntry[]
   blurEpisodeCounts: boolean
   onSelect: (id: number) => void
 }) {
@@ -41,7 +45,7 @@ function CastCard({ member, blurEpisodeCounts, onSelect }: {
     <Tooltip>
       <TooltipTrigger asChild>
         <button
-          className="flex-shrink-0 w-20 text-center cursor-pointer group"
+          className="flex-shrink-0 self-start w-20 text-center cursor-pointer group"
           onClick={() => onSelect(member.id)}
         >
           <div className="h-20 w-20 rounded-full overflow-hidden bg-secondary mx-auto mb-1.5 outline outline-2 outline-transparent group-hover:outline-primary transition-all">
@@ -60,6 +64,11 @@ function CastCard({ member, blurEpisodeCounts, onSelect }: {
               {member.episodeCount} ep{member.episodeCount !== 1 ? 's' : ''}
             </SpoilerText>
           )}
+          {seenIn && (
+            <p className="text-[11px] text-muted-foreground leading-tight mt-0.5 -mx-1.5 whitespace-nowrap">
+              Seen in {seenIn.length} {seenIn.length === 1 ? 'other' : 'others'}
+            </p>
+          )}
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom">
@@ -68,6 +77,13 @@ function CastCard({ member, blurEpisodeCounts, onSelect }: {
         {member.episodeCount != null && !blurEpisodeCounts && (
           <p className="text-xs opacity-75">{member.episodeCount} episodes</p>
         )}
+        {seenIn && (
+          <div className="mt-1.5 max-w-56 text-xs">
+            <p className="opacity-75">Also seen in</p>
+            {seenIn.slice(0, 5).map((e) => <p key={e.id} className="truncate">{e.title}</p>)}
+            {seenIn.length > 5 && <p className="opacity-75">and {seenIn.length - 5} more</p>}
+          </div>
+        )}
       </TooltipContent>
     </Tooltip>
   )
@@ -75,12 +91,14 @@ function CastCard({ member, blurEpisodeCounts, onSelect }: {
 
 // Windowed horizontal track for large casts. Kept as its own component so the
 // virtualizer hook only runs when virtualisation is actually in use.
-function VirtualTrack({ members, blurEpisodeCounts, onSelect }: CastRowProps) {
+function VirtualTrack({ members, seenIn, blurEpisodeCounts, onSelect }: Omit<CastRowProps, 'titleId'> & {
+  seenIn: Map<number, LibraryEntry[]>
+}) {
   const trackRef = useRef<HTMLDivElement>(null)
-  // Cards are uniform; their height differs only by the optional episode-count
-  // line, so a fixed track height per case is enough for absolute positioning.
+  // Cards are uniform; their height differs only by the optional episode-count and
+  // seen-in lines, so a fixed track height per case is enough for absolute positioning.
   const hasEpCounts = members.some((m) => m.episodeCount != null)
-  const trackHeight = hasEpCounts ? 134 : 118
+  const trackHeight = (hasEpCounts ? 134 : 118) + (members.some((m) => seenIn.has(m.id)) ? 16 : 0)
 
   const virtualizer = useVirtualizer({
     horizontal: true,
@@ -102,21 +120,22 @@ function VirtualTrack({ members, blurEpisodeCounts, onSelect }: CastRowProps) {
           // anchored to the viewport so it can overflow the row like the flow layout.
           style={{ position: 'absolute', top: 0, left: vi.start, height: '100%', width: CARD_WIDTH }}
         >
-          <CastCard member={members[vi.index]} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
+          <CastCard member={members[vi.index]} seenIn={seenIn.get(members[vi.index].id)} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
         </div>
       ))}
     </div>
   )
 }
 
-export function CastRow({ members, blurEpisodeCounts, onSelect }: CastRowProps) {
+export function CastRow({ members, titleId, blurEpisodeCounts, onSelect }: CastRowProps) {
+  const seenIn = useSeenIn(titleId)
   return (
     <ScrollableRow arrowTop={ARROW_TOP} className="px-1.5 py-2">
       {members.length > VIRTUALIZE_THRESHOLD ? (
-        <VirtualTrack members={members} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
+        <VirtualTrack members={members} seenIn={seenIn} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
       ) : (
         members.map((m) => (
-          <CastCard key={m.id} member={m} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
+          <CastCard key={m.id} member={m} seenIn={seenIn.get(m.id)} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
         ))
       )}
     </ScrollableRow>

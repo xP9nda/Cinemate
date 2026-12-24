@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Cake, Cross, MapPin, Search, Film, SearchX } from 'lucide-react'
+import { ArrowLeft, Cake, Cross, MapPin, Eye, Search, Film, SearchX } from 'lucide-react'
+import { isSeen } from '../lib/mediaStats'
+import { useStore } from '../lib/store'
 import { getPerson } from '../lib/tmdb'
-import { profileUrl, fmtDate, ageInYears } from '../lib/utils'
+import { cn, profileUrl, fmtDate, ageInYears } from '../lib/utils'
 import {
   ACTING, buildPersonCredits, creditRoleLabel, creditToSearchResult, filterCredits,
   sortDepartments, type CreditMediaType, type CreditSort,
@@ -45,12 +47,13 @@ export function Person() {
   const [department, setDepartment] = useState<string | 'all'>('all')
   const [mediaType, setMediaType] = useState<CreditMediaType | 'all'>('all')
   const [sort, setSort] = useState<CreditSort>('newest')
+  const [onlySeen, setOnlySeen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     setPerson(null); setError(null)
     setExpanded(false)
-    setSearch(''); setDepartment('all'); setMediaType('all'); setSort('newest')
+    setSearch(''); setDepartment('all'); setMediaType('all'); setSort('newest'); setOnlySeen(false)
     getPerson(Number(id))
       .then((data) => { if (!cancelled) setPerson(data) })
       .catch((e) => { if (!cancelled) setError(e.message) })
@@ -62,9 +65,15 @@ export function Person() {
     () => sortDepartments([...new Set(credits.flatMap((c) => c.departments))]),
     [credits]
   )
+  const library = useStore(s => s.library)
+  const seen = useMemo(
+    () => credits.filter((c) => (c.mediaType === 'movie' ? ['movie'] : ['tv', 'anime'])
+      .some((type) => library[`${type}:${c.id}`] && isSeen(library[`${type}:${c.id}`]))),
+    [credits, library]
+  )
   const shown = useMemo(
-    () => filterCredits(credits, { search, department, mediaType, sort }),
-    [credits, search, department, mediaType, sort]
+    () => filterCredits(onlySeen ? seen : credits, { search, department, mediaType, sort }),
+    [credits, seen, onlySeen, search, department, mediaType, sort]
   )
 
   if (error) return (
@@ -125,6 +134,11 @@ export function Person() {
               )}
               {person.deathday && <Badge variant="outline" className="text-xs">Deceased</Badge>}
             </div>
+            {credits.length > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {seen.length > 0 ? `You've seen ${seen.length}` : "You haven't seen any"} of their {credits.length} {credits.length === 1 ? 'title' : 'titles'}
+              </p>
+            )}
 
             <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-2.5 text-sm text-muted-foreground">
               {person.birthday && (
@@ -220,6 +234,17 @@ export function Person() {
                   ))}
                 </SelectContent>
               </Select>
+              {seen.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn('h-8 gap-1.5', onlySeen ? 'border-primary/40 bg-primary/10 text-primary hover:text-primary' : 'text-muted-foreground')}
+                  aria-pressed={onlySeen}
+                  onClick={() => setOnlySeen(!onlySeen)}
+                >
+                  <Eye className="h-3.5 w-3.5" /> Seen
+                </Button>
+              )}
             </div>
 
             {/* Department tabs - only the ones this person actually has credits in */}
@@ -248,7 +273,7 @@ export function Person() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => { setSearch(''); setDepartment('all'); setMediaType('all') }}
+                    onClick={() => { setSearch(''); setDepartment('all'); setMediaType('all'); setOnlySeen(false) }}
                   >
                     Clear filters
                   </Button>
