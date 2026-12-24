@@ -24,13 +24,12 @@ export function setTTL(cfg: { search: number; detail: number; genres: number }):
 const MAX_TOKENS = 20
 const REFILL_RATE = 1000 // ms per refill cycle
 let tokens = MAX_TOKENS
-let lastRefill = Date.now()
+let lastRefill = performance.now()   // unlike the time of day, this never goes back
 const requestQueue: Array<() => void> = []
 let draining = false
 
 function refillTokens(): void {
-  const now = Date.now()
-  const elapsed = now - lastRefill
+  const elapsed = performance.now() - lastRefill
   if (elapsed >= REFILL_RATE) {
     const cycles = Math.floor(elapsed / REFILL_RATE)
     tokens = Math.min(MAX_TOKENS, tokens + cycles * MAX_TOKENS)
