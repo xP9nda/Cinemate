@@ -16,7 +16,7 @@ import { averageRuntime, isRewatching, playMinutes, showRuntime, watchedOf } fro
 import { isEpisodeRewatch, latestEpisodePlays, playsOf } from '../lib/plays'
 import { upcomingRelease } from '../lib/releases'
 import {
-  cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, mediaLabel,
+  cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, fmtVotes, mediaLabel,
   releaseYear, statusLabel, fmtRating, fmtRelative, effectiveRating, timePattern
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
@@ -429,7 +429,7 @@ export function Detail() {
                     </TooltipContent>
                   </Tooltip>
                 )}
-                {runtime && <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{fmtRuntime(runtime)}</span>}
+                {!!runtime && <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{fmtRuntime(runtime)}</span>}
                 {voteAvg > 0 && (
                   <CommunityScore score={voteAvg} votes={voteCount} starClassName="h-3.5 w-3.5 fill-warning text-warning" />
                 )}
@@ -1245,7 +1245,7 @@ function CommunityScore({ score, votes, label = 'TMDb community rating', detail 
         <p className="font-medium text-xs">{label}</p>
         {!spoilerProtection.ratings && (
           <p className="text-xs opacity-70">
-            {score.toFixed(1)} / 10{detail}{votes ? ` (${votes.toLocaleString()} votes)` : ''}
+            {score.toFixed(1)} / 10{detail}{votes ? ` (${fmtVotes(votes)})` : ''}
           </p>
         )}
       </TooltipContent>
@@ -1440,7 +1440,7 @@ const EpisodeRow = memo(function EpisodeRow({
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
             {ep.air_date && <span className="text-xs text-muted-foreground">{fmtDate(ep.air_date, 'MMM d, yyyy')}</span>}
-            {ep.runtime && <span className="text-xs text-muted-foreground">{fmtRuntime(ep.runtime)}</span>}
+            {!!ep.runtime && <span className="text-xs text-muted-foreground">{fmtRuntime(ep.runtime)}</span>}
             {ep.vote_average > 0 && (
               <span className="text-xs text-muted-foreground">
                 <CommunityScore score={ep.vote_average} votes={ep.vote_count} starClassName="h-3 w-3 fill-muted-foreground/50 text-muted-foreground/50" />

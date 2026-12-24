@@ -10,7 +10,7 @@ const LANGUAGE_NAMES = new Intl.DisplayNames(['en'], { type: 'language', fallbac
 /** The age rating, with a tooltip that says whose it is: the US one stands in for a country without. */
 export function AgeRating({ rating }: { rating?: TMDbLocal['age_rating'] }) {
   const own = useStore(s => countryOf(s.settings))
-  if (!rating || rating.value === 'NR') return null   // "NR" is TMDb for "no rating information"
+  if (!rating) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>

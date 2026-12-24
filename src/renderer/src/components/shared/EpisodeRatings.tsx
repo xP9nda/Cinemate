@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { airedEpisodes, catalogFromSeasons } from '../../lib/mediaActions'
 import { useStore } from '../../lib/store'
-import { cn, convertRating, episodeLabel, fmtScore, readChoice } from '../../lib/utils'
+import { cn, convertRating, episodeLabel, fmtScore, fmtVotes, readChoice } from '../../lib/utils'
 import { Button } from '../ui/button'
+import { TabButtons } from './TabButtons'
 import type { LibraryEntry, TMDbEpisode, TMDbSeason } from '../../types'
 
 const OPEN_LS_KEY = 'cinemate-detail-ratings'
@@ -64,7 +65,7 @@ const SeasonRow = memo(function SeasonRow({ season, scores, yours, progress, onH
               onMouseEnter={(e) => {
                 const box = e.currentTarget.getBoundingClientRect()
                 const title = spoilerProtection.episodeTitles && !progress?.[key]?.watchedAt ? '' : `: ${ep.name}`
-                const votes = yours || !ep.vote_count ? '' : ` (${ep.vote_count.toLocaleString()} vote${ep.vote_count === 1 ? '' : 's'})`
+                const votes = yours || !ep.vote_count ? '' : ` (${fmtVotes(ep.vote_count)})`
                 onHover({
                   text: `${episodeLabel(key)}${title}${text && `, ${text}${votes}`}`,
                   x: box.left + box.width / 2,
@@ -141,23 +142,12 @@ export function EpisodeRatings({ seasons, progress }: {
         <div className="mt-3 w-full rounded-lg border border-border/50 bg-card p-3">
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             {own.size > 0 && (
-              <div className="flex gap-0.5 rounded-md border border-border/40 bg-secondary/60 p-0.5">
-                {(['TMDb', 'Yours'] as const).map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setPicked(s)}
-                    aria-pressed={source === s}
-                    className={cn(
-                      'cursor-pointer rounded-sm px-2 py-0.5 text-xs transition-colors',
-                      source === s
-                        ? 'bg-card text-foreground shadow-sm ring-1 ring-border/60'
-                        : 'text-muted-foreground hover:bg-card/40 hover:text-foreground'
-                    )}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
+              <TabButtons
+                small
+                options={(['TMDb', 'Yours'] as const).map((s) => ({ value: s, label: s }))}
+                value={source}
+                onChange={setPicked}
+              />
             )}
             <div aria-hidden className="flex items-center gap-1 text-[10px] text-muted-foreground">
               Low

@@ -126,6 +126,11 @@ export function fmtScore(voteAverage: number, system: RatingSystem): string {
   return system === '5star' ? `${(voteAverage / 2).toFixed(1)}/5` : `${voteAverage.toFixed(1)}/10`
 }
 
+/** "1,234 votes" */
+export function fmtVotes(n: number): string {
+  return `${n.toLocaleString()} vote${n === 1 ? '' : 's'}`
+}
+
 /** Move a rating to the other scale: whole numbers out of 10, half stars out of 5. */
 export function convertRating(r: number, from: RatingSystem, to: RatingSystem): number {
   if (from === to) return r

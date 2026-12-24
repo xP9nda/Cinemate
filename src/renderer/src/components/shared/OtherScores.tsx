@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getScores, type SiteScores } from '../../lib/omdb'
 import { useStore } from '../../lib/store'
-import { cn } from '../../lib/utils'
+import { cn, fmtVotes } from '../../lib/utils'
 import { Skeleton } from '../ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { SpoilerText } from './SpoilerText'
@@ -22,7 +22,7 @@ export function OtherScores({ imdbId, film }: { imdbId?: string | null; film: bo
   // As wide as what usually comes, so the rest of the row stays put: a show only has an IMDb score there.
   if (!scores) return <Skeleton className={cn('h-4 my-0.5', film ? 'w-48' : 'w-14')} />
 
-  const votes = scores.imdbVotes ? ` (${scores.imdbVotes.toLocaleString()} votes)` : ''
+  const votes = scores.imdbVotes ? ` (${fmtVotes(scores.imdbVotes)})` : ''
   return (
     <>
       {[

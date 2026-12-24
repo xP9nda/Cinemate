@@ -221,9 +221,11 @@ interface EveryCountry {
 export function forCountry<T>({ 'watch/providers': watch, release_dates, content_ratings, ...title }: EveryCountry): T {
   const releasesIn = (code: string): TMDbRelease[] =>
     release_dates?.results.find((r) => r.iso_3166_1 === code)?.release_dates ?? []
-  const ratingIn = (code: string): string | undefined =>
-    content_ratings?.results.find((r) => r.iso_3166_1 === code)?.rating
-      || releasesIn(code).find((r) => r.certification)?.certification
+  // "NR" is TMDb for "no rating information".
+  const ratingIn = (code: string): string | undefined => [
+    content_ratings?.results.find((r) => r.iso_3166_1 === code)?.rating,
+    ...releasesIn(code).map((r) => r.certification),
+  ].find((rating) => rating && rating !== 'NR')
   const rated = [country, 'US'].find(ratingIn)
   return {
     ...title,
