@@ -1,11 +1,23 @@
-import { app, shell, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join, dirname, resolve, sep, isAbsolute } from 'path'
-import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync, copyFileSync, rmSync, renameSync, openSync, fsyncSync, closeSync } from 'fs'
+import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync, copyFileSync, rmSync, rmdirSync, renameSync, openSync, fsyncSync, closeSync } from 'fs'
+import { readdir, stat, unlink } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initUpdater, checkForUpdatesOnStartup } from './updater'
 
-// IPC handlers that don't depend on a specific window instance - registered once
-ipcMain.handle('theme:get', () => nativeTheme.shouldUseDarkColors)
+// Every copy of the app keeps the whole library in memory, so a second one would
+// save its own outdated version over whatever the first has added since.
+const isOnlyCopy = app.requestSingleInstanceLock()
+if (!isOnlyCopy) {
+  console.error('Cinemate is already running. Close it before starting another copy.')
+  app.quit()
+}
+app.on('second-instance', () => {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.focus()
+})
 
 // ─── File storage ────────────────────────────────────────────────────────────
 // The data directory is configurable. Its path is stored in a fixed meta.json
@@ -15,23 +27,36 @@ function metaPath(): string {
   return join(app.getPath('userData'), 'meta.json')
 }
 
-function loadMeta(): { dataDir?: string; theme?: 'dark' | 'light' | 'system' } {
-  try {
-    return JSON.parse(readFileSync(metaPath(), 'utf-8'))
-  } catch {
-    return {}
+interface Meta { dataDir?: string; theme?: 'dark' | 'light' | 'system' }
+
+// Read once: every storage call needs the data folder.
+let meta: Meta | null = null
+
+function loadMeta(): Meta {
+  if (!meta) {
+    try { meta = JSON.parse(readFileSync(metaPath(), 'utf-8')) as Meta } catch { meta = {} }
   }
+  return meta
 }
 
-function saveMeta(meta: { dataDir?: string; theme?: 'dark' | 'light' | 'system' }): void {
-  const dir = app.getPath('userData')
-  mkdirSync(dir, { recursive: true })
-  atomicWriteFile(metaPath(), JSON.stringify(meta, null, 2))
+function saveMeta(patch: Meta): void {
+  const next = { ...loadMeta(), ...patch }
+  atomicWriteFile(metaPath(), JSON.stringify(next, null, 2))
+  meta = next
 }
 
 function getDataDir(): string {
-  const meta = loadMeta()
-  return meta.dataDir ?? join(app.getPath('userData'), 'data')
+  return loadMeta().dataDir ?? join(app.getPath('userData'), 'data')
+}
+
+// Everything Cinemate keeps in its data folder. Moving and resetting touch these
+// and nothing else, because the user can point the app at any folder they like.
+const DATA_FILES = ['settings.json', 'library.json', 'history.json', 'lists.json', 'collection.json']
+const DATA_ENTRIES = [...DATA_FILES, 'cache']
+
+function removeDataFrom(dir: string): void {
+  for (const name of DATA_ENTRIES) rmSync(join(dir, name), { recursive: true, force: true })
+  try { rmdirSync(dir) } catch { /* holds something else, so it stays */ }
 }
 
 // Resolve a renderer-supplied relative path inside the data dir. Throws if the
@@ -54,17 +79,20 @@ function resolveInside(base: string, relative: string): string {
 // Atomic write: write to a temp file, fsync, then rename over the target.
 // rename(2) is atomic on the same filesystem; on Windows, MoveFileEx with
 // MOVEFILE_REPLACE_EXISTING (which Node uses for rename) is also atomic.
-function atomicWriteFile(filePath: string, content: string): void {
+// `durable: false` skips the slow fsync, for cache files that can be fetched again.
+function atomicWriteFile(filePath: string, content: string, durable = true): void {
   mkdirSync(dirname(filePath), { recursive: true })
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
   let fd: number | null = null
   try {
     writeFileSync(tmpPath, content, 'utf-8')
-    // fsync the file so contents hit disk before the rename
-    fd = openSync(tmpPath, 'r+')
-    fsyncSync(fd)
-    closeSync(fd)
-    fd = null
+    if (durable) {
+      // fsync the file so contents hit disk before the rename
+      fd = openSync(tmpPath, 'r+')
+      fsyncSync(fd)
+      closeSync(fd)
+      fd = null
+    }
     renameSync(tmpPath, filePath)
   } catch (err) {
     if (fd != null) { try { closeSync(fd) } catch {} }
@@ -75,12 +103,6 @@ function atomicWriteFile(filePath: string, content: string): void {
 
 ipcMain.handle('storage:getDataDir', () => getDataDir())
 
-ipcMain.handle('storage:setDataDir', (_, newDir: string) => {
-  if (typeof newDir !== 'string' || !newDir.trim() || newDir.includes('\0')) throw new Error('Invalid directory')
-  if (!isAbsolute(newDir)) throw new Error('Path must be absolute')
-  saveMeta({ ...loadMeta(), dataDir: resolve(newDir) })
-})
-
 ipcMain.handle('storage:readFile', (_, filename: string) => {
   const filePath = resolveInside(getDataDir(), filename)
   if (!existsSync(filePath)) return null
@@ -89,7 +111,7 @@ ipcMain.handle('storage:readFile', (_, filename: string) => {
 
 ipcMain.handle('storage:writeFile', (_, filename: string, content: string) => {
   const filePath = resolveInside(getDataDir(), filename)
-  atomicWriteFile(filePath, content)
+  atomicWriteFile(filePath, content, !filename.startsWith('cache/'))
 })
 
 ipcMain.handle('storage:listDir', (_, subdir: string) => {
@@ -110,6 +132,19 @@ ipcMain.handle('storage:deleteDir', (_, subdir: string) => {
   // Refuse to wipe the root data dir through this entry point
   if (dirPath === resolve(getDataDir())) throw new Error('Refusing to delete data root')
   if (existsSync(dirPath)) rmSync(dirPath, { recursive: true, force: true })
+})
+
+// Delete cached responses past their age. A file's modified time is when it was fetched.
+ipcMain.handle('storage:pruneCache', async (_, maxAgeMs: number) => {
+  const oldest = Date.now() - maxAgeMs
+  const prune = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) await prune(path)
+      else if ((await stat(path)).mtimeMs < oldest) await unlink(path).catch(() => { /* in use: next time */ })
+    }
+  }
+  for (const kind of ['detail', 'season', 'person']) await prune(join(getDataDir(), 'cache', kind))
 })
 
 function copyDirRecursive(src: string, dest: string): void {
@@ -137,24 +172,30 @@ ipcMain.handle('storage:migrateDataDir', (_, newDir: string) => {
   if (oldDir.startsWith(target + sep)) {
     throw new Error('New data directory cannot be a parent of the current one')
   }
+  // Copying over another library would destroy it.
+  if (DATA_ENTRIES.some((name) => existsSync(join(target, name)))) {
+    throw new Error('That folder already holds Cinemate data or a "cache" folder. Choose an empty one')
+  }
   mkdirSync(target, { recursive: true })
-  if (existsSync(oldDir)) {
-    copyDirRecursive(oldDir, target)
+  try {
+    for (const name of DATA_FILES) {
+      if (existsSync(join(oldDir, name))) copyFileSync(join(oldDir, name), join(target, name))
+    }
+    if (existsSync(join(oldDir, 'cache'))) copyDirRecursive(join(oldDir, 'cache'), join(target, 'cache'))
+    saveMeta({ dataDir: target })
+  } catch (err) {
+    removeDataFrom(target)
+    throw err
   }
-  saveMeta({ ...loadMeta(), dataDir: target })
-  if (existsSync(oldDir) && oldDir !== target) {
-    rmSync(oldDir, { recursive: true, force: true })
-  }
+  // The move is done; an old file that can't be deleted is only left behind.
+  try { removeDataFrom(oldDir) } catch (err) { console.error('Old data folder not removed:', err) }
 })
 
-ipcMain.handle('storage:deleteDataDir', () => {
-  const dataDir = getDataDir()
-  if (existsSync(dataDir)) rmSync(dataDir, { recursive: true, force: true })
-})
+ipcMain.handle('storage:deleteDataDir', () => removeDataFrom(getDataDir()))
 
 ipcMain.handle('meta:setTheme', (_, theme: 'dark' | 'light' | 'system') => {
   if (theme !== 'dark' && theme !== 'light' && theme !== 'system') return
-  saveMeta({ ...loadMeta(), theme })
+  if (theme !== loadMeta().theme) saveMeta({ theme })
 })
 
 // ─── Window creation ─────────────────────────────────────────────────────────
@@ -163,8 +204,7 @@ function resolveStartupBackground(): string {
   // Pick a background color that won't flash against the user's theme on
   // cold start. We read the theme persisted to meta.json (written by the
   // renderer whenever settings change); fall back to the OS preference.
-  const meta = loadMeta()
-  const theme = meta.theme ?? 'system'
+  const theme = loadMeta().theme ?? 'system'
   const isDark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
   return isDark ? '#1a1d27' : '#f5f5f7'
 }
@@ -184,7 +224,7 @@ function createWindow(): void {
     icon: join(__dirname, '../../resources/icon.ico'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
@@ -252,36 +292,8 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  if (!isOnlyCopy) return
   electronApp.setAppUserModelId('com.cinemate.app')
-
-  // Content-Security-Policy: lock the renderer down. In dev, Vite injects an
-  // inline HMR preamble + websocket, so we relax script-src/connect-src for
-  // localhost only. Inline styles are required by React/Radix/Tailwind runtime.
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    const scriptSrc = is.dev
-      ? "'self' 'unsafe-inline' 'unsafe-eval' http://localhost:* http://127.0.0.1:*"
-      : "'self'"
-    const connectSrc = is.dev
-      ? "'self' https://api.themoviedb.org ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*"
-      : "'self' https://api.themoviedb.org"
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          "default-src 'self';" +
-          ` script-src ${scriptSrc};` +
-          " style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;" +
-          " img-src 'self' data: blob: https://image.tmdb.org;" +
-          " font-src 'self' data: https://fonts.gstatic.com;" +
-          ` connect-src ${connectSrc};` +
-          " object-src 'none';" +
-          " base-uri 'self';" +
-          " form-action 'none';" +
-          " frame-ancestors 'none';"
-        ]
-      }
-    })
-  })
 
   ipcMain.handle('shell:openDataFolder', async () => {
     const dataPath = getDataDir()

@@ -1,15 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
-
-// Event contract shared with the renderer (see src/preload/index.ts UpdaterEvent
-// and src/renderer/src/lib/updater.ts). Keep the two in sync.
-type UpdaterEvent =
-  | { type: 'checking' }
-  | { type: 'available'; version: string; portable: boolean }
-  | { type: 'not-available' }
-  | { type: 'progress'; percent: number }
-  | { type: 'downloaded'; version: string }
-  | { type: 'error'; message: string }
+import type { UpdaterEvent } from '../preload'
 
 const RELEASES_URL = 'https://github.com/xP9nda/Cinemate/releases/latest'
 

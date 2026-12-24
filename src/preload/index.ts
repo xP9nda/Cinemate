@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-// Auto-updater event contract (mirrors src/main/updater.ts). Keep in sync.
+// Auto-updater event contract, shared by src/main/updater.ts and the renderer.
 export type UpdaterEvent =
   | { type: 'checking' }
   | { type: 'available'; version: string; portable: boolean }
@@ -20,9 +20,6 @@ const api = {
       ipcRenderer.on('window:maximized', handler)
       return () => ipcRenderer.removeListener('window:maximized', handler)
     }
-  },
-  theme: {
-    get: () => ipcRenderer.invoke('theme:get')
   },
   meta: {
     setTheme: (theme: 'dark' | 'light' | 'system') => ipcRenderer.invoke('meta:setTheme', theme)
@@ -50,13 +47,13 @@ const api = {
   },
   storage: {
     getDataDir: (): Promise<string> => ipcRenderer.invoke('storage:getDataDir'),
-    setDataDir: (dir: string): Promise<void> => ipcRenderer.invoke('storage:setDataDir', dir),
     migrateDataDir: (dir: string): Promise<void> => ipcRenderer.invoke('storage:migrateDataDir', dir),
     readFile: (filename: string): Promise<string | null> => ipcRenderer.invoke('storage:readFile', filename),
     writeFile: (filename: string, content: string): Promise<void> => ipcRenderer.invoke('storage:writeFile', filename, content),
     listDir: (subdir: string): Promise<Array<{ name: string; isDir: boolean }>> => ipcRenderer.invoke('storage:listDir', subdir),
     deleteFile: (filename: string): Promise<void> => ipcRenderer.invoke('storage:deleteFile', filename),
     deleteDir: (subdir: string): Promise<void> => ipcRenderer.invoke('storage:deleteDir', subdir),
+    pruneCache: (maxAgeMs: number): Promise<void> => ipcRenderer.invoke('storage:pruneCache', maxAgeMs),
     deleteDataDir: (): Promise<void> => ipcRenderer.invoke('storage:deleteDataDir')
   }
 }
