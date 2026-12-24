@@ -437,18 +437,6 @@ export interface SpoilerSettings {
   seasonDescriptionRevealAt: 'started' | 'completed'
 }
 
-/**
- * How many entries each paginated view loads per "page" (and per Load More
- * click). One setting per context so they can be tuned independently. A value
- * of 0 means "show everything" (no paging).
- */
-export interface PaginationSettings {
-  library: number
-  log: number
-  lists: number       // the Lists overview grid
-  listItems: number   // items inside a single list (List detail)
-  collection: number
-}
 export type SeasonDisplay = 'start_expanded' | 'start_collapsed'
 export type CollectionFormat = 'blu-ray' | 'dvd' | '4k' | 'vhs' | 'digital' | 'other'
 
@@ -486,7 +474,6 @@ export interface AppSettings {
   autoScrollToNextEpisode: boolean
   markCaughtUpAsWatched: boolean
   cacheTTL: { search: number; detail: number; genres: number }
-  pagination: PaginationSettings
   sidebarConfig?: SidebarConfig
   setupComplete?: boolean
   ratingTimestampsBackfilled?: boolean   // one-time migration guard: stamps userRatingAt/ratedAt onto pre-existing ratings, then skips the scan on later loads

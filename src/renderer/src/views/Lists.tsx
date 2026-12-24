@@ -3,12 +3,13 @@ import { useNavigate } from 'react-router-dom'
 import { Plus, List as ListIcon, Trash2, Edit2, Film, Search, Zap, ArrowUpDown } from 'lucide-react'
 import { useStore } from '../lib/store'
 import { isEpisodeItem, parseEpisodeItem } from '../lib/mediaStats'
-import { uid, posterUrl, readChoice, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
+import { uid, posterUrl, readChoice } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { SortDirection, type SortDir } from '../components/shared/SortDirection'
 import { EmptyState } from '../components/shared/EmptyState'
+import { useVisibleCount } from '../components/shared/LoadMore'
 import { stripMarkdown } from '../components/shared/MarkdownContent'
 import { ListFormModal } from '../components/shared/ListFormModal'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
@@ -31,10 +32,8 @@ export function Lists() {
   const navigate = useNavigate()
   const lists = useStore(s => s.lists)
   const library = useStore(s => s.library)
-  const listsPageSize = useStore(s => s.settings.pagination?.lists)
   const setList = useStore(s => s.setList)
   const removeList = useStore(s => s.removeList)
-  const PAGE_SIZE = resolvePageSize(listsPageSize, DEFAULT_PAGINATION.lists)
   const [createOpen, setCreateOpen] = useState(false)
   const [editList, setEditList] = useState<CustomList | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -42,12 +41,10 @@ export function Lists() {
   const [search, setSearch] = useState(() => localStorage.getItem(LS.search) ?? '')
   const [sort, setSort] = useState<ListSortKey>(() => readChoice(LS.sort, SORT_KEYS, 'createdAt'))
   const [sortDir, setSortDir] = useState<SortDir>(() => readChoice(LS.sortDir, SORT_DIRS, 'desc'))
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
 
   useEffect(() => { localStorage.setItem(LS.search, search) }, [search])
   useEffect(() => { localStorage.setItem(LS.sort, sort) }, [sort])
   useEffect(() => { localStorage.setItem(LS.sortDir, sortDir) }, [sortDir])
-  useEffect(() => { setVisibleCount(PAGE_SIZE) }, [search, sort, sortDir, PAGE_SIZE])
 
   const visibleLists = useMemo(() => {
     let l = [...lists]
@@ -74,8 +71,7 @@ export function Lists() {
     return l
   }, [lists, search, sort, sortDir])
 
-  const pagedLists = useMemo(() => visibleLists.slice(0, visibleCount), [visibleLists, visibleCount])
-  const hasMore = pagedLists.length < visibleLists.length
+  const [visibleCount, listEnd] = useVisibleCount(visibleLists.length, [search, sort, sortDir].join())
 
   const handleCreate = async (name: string, description: string, rules: ListRules) => {
     const newList: CustomList = {
@@ -159,7 +155,7 @@ export function Lists() {
         ) : (
           <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {pagedLists.map((list) => {
+            {visibleLists.slice(0, visibleCount).map((list) => {
               const items = list.itemIds.slice(0, 4).map((id) => {
                 const libId = isEpisodeItem(id) ? parseEpisodeItem(id).libId : id
                 return library[libId] ?? list.itemMeta?.[libId]
@@ -232,13 +228,7 @@ export function Lists() {
               )
             })}
           </div>
-          {hasMore && (
-            <div className="flex justify-center pt-2">
-              <Button variant="outline" onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}>
-                Load More ({visibleLists.length - pagedLists.length} remaining)
-              </Button>
-            </div>
-          )}
+          {listEnd}
           </>
         )}
       </div>

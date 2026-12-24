@@ -6,7 +6,7 @@ import { useMediaStats, isEpisodeItem, parseEpisodeItem } from '../lib/mediaStat
 import { playsOf } from '../lib/plays'
 import type { LibraryEntry, ListItemMeta, ListRule, ListRules, RatingSystem } from '../types'
 import {
-  cn, posterUrl, fmtDate, fmtRating, resolvePageSize, DEFAULT_PAGINATION, GENRE_NAMES, effectiveRating, episodeLabel, readChoice
+  cn, posterUrl, fmtDate, fmtRating, GENRE_NAMES, effectiveRating, episodeLabel, readChoice
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
@@ -75,11 +75,9 @@ export function ListDetail() {
   const library = useStore(s => s.library)
   const watchHistory = useStore(s => s.watchHistory)
   const ratingSystem = useStore(s => s.settings.ratingSystem)
-  const listItemsPageSize = useStore(s => s.settings.pagination?.listItems)
   const removeListItem = useStore(s => s.removeListItem)
   const setList = useStore(s => s.setList)
   const recomputeAutoLists = useStore(s => s.recomputeAutoLists)
-  const PAGE_SIZE = resolvePageSize(listItemsPageSize, DEFAULT_PAGINATION.listItems)
 
   const list = lists.find((l) => l.id === id)
 
@@ -116,7 +114,6 @@ export function ListDetail() {
     () => readChoice(LS.sortDir, SORT_DIRS, 'asc')
   )
 
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [editOpen, setEditOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -124,9 +121,6 @@ export function ListDetail() {
   useEffect(() => { localStorage.setItem(LS.media, mediaFilter) }, [mediaFilter])
   useEffect(() => { localStorage.setItem(LS.sort, sort) }, [sort])
   useEffect(() => { localStorage.setItem(LS.sortDir, sortDir) }, [sortDir])
-  // Reset paging when the result set changes (filters/sort), the page size
-  // setting changes, or we navigate to a different list.
-  useEffect(() => { setVisibleCount(PAGE_SIZE) }, [search, mediaFilter, sort, sortDir, PAGE_SIZE, id])
 
   const visibleItemIds = useMemo(() => {
     let items = validItemIds.map((itemId, originalIndex) => {
@@ -189,13 +183,6 @@ export function ListDetail() {
 
     return items.map((i) => i.itemId)
   }, [validItemIds, library, resolveEntry, mediaFilter, search, sort, sortDir])
-
-  // Only the first `visibleCount` filtered items are rendered; the rest load
-  // on demand via the Load More button below the grid.
-  const pagedItemIds = useMemo(
-    () => visibleItemIds.slice(0, visibleCount),
-    [visibleItemIds, visibleCount]
-  )
 
   const filtersActive = !!search.trim() || mediaFilter !== 'all'
 
@@ -359,8 +346,7 @@ export function ListDetail() {
             description="Try a different search term or filter."
           />
         ) : (
-          <>
-          <PosterGrid items={pagedItemIds} cardWidth={140} gap={16}>
+          <PosterGrid items={visibleItemIds} cardWidth={140} gap={16}>
             {(itemId) => {
               const plays = playsOf(watchHistory, itemId).length
               if (isEpisodeItem(itemId)) {
@@ -395,14 +381,6 @@ export function ListDetail() {
               )
             }}
           </PosterGrid>
-          {pagedItemIds.length < visibleItemIds.length && (
-            <div className="flex justify-center pt-2 pb-4">
-              <Button variant="outline" onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}>
-                Load More ({visibleItemIds.length - pagedItemIds.length} remaining)
-              </Button>
-            </div>
-          )}
-          </>
         )}
       </div>
     </div>

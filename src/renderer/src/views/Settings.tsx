@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback, KeyboardEvent } from 'react'
 import { toast } from 'sonner'
-import { Key, User, Palette, Database, Download, Upload, Trash2, Eye, EyeOff, Camera, FolderOpen, Loader2, Check, Tag, Plus, X, Sliders, HardDrive, RefreshCw, ChevronDown, ChevronUp, ChevronRight, PanelLeft, ArrowDownToLine, CircleCheck, AlertCircle, RotateCw, ListOrdered, Globe } from 'lucide-react'
+import { Key, User, Palette, Database, Download, Upload, Trash2, Eye, EyeOff, Camera, FolderOpen, Loader2, Check, Tag, Plus, X, Sliders, HardDrive, RefreshCw, ChevronDown, ChevronUp, ChevronRight, PanelLeft, ArrowDownToLine, CircleCheck, AlertCircle, RotateCw, Globe } from 'lucide-react'
 import { ImportDialog } from '../components/ImportDialog'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
+import { useVisibleCount } from '../components/shared/LoadMore'
 import { useStore } from '../lib/store'
 import { useUpdater } from '../lib/updater'
 import { Progress } from '../components/ui/progress'
@@ -11,7 +12,7 @@ import type { CacheStats, CacheCategory } from '../lib/db'
 import { isOmdbKeyAccepted } from '../lib/omdb'
 import { parseBackup } from '../lib/importHelpers'
 import { getCountries, isApiKeyAccepted } from '../lib/tmdb'
-import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, cn, countryName, countryOf, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
+import { cn, countryName, countryOf, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
@@ -21,7 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Avatar, AvatarFallback, AvatarImage } from '../components/ui/avatar'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
-import type { Theme, RatingSystem, SpoilerSettings, SeasonDisplay, TimeFormat, AccentColor, LogGroupBy, PaginationSettings } from '../types'
+import type { Theme, RatingSystem, SpoilerSettings, SeasonDisplay, TimeFormat, AccentColor, LogGroupBy } from '../types'
 import { orderNavItems, type SidebarNavItem } from '../lib/sidebarNav'
 
 export function Settings() {
@@ -515,11 +516,6 @@ export function Settings() {
             </div>
           </div>
         </section>
-
-        <Separator />
-
-        {/* Pagination */}
-        <PaginationSection />
 
         <Separator />
 
@@ -1130,102 +1126,6 @@ function fmtExpiry(expiresAt: number): string {
   return `${Math.floor(ms / 86400000)}d`
 }
 
-const PAGINATION_CONTEXTS: { key: keyof PaginationSettings; label: string; desc: string }[] = [
-  { key: 'library', label: 'Library', desc: 'Movies & shows per page in your library' },
-  { key: 'log', label: 'Watch Log', desc: 'Plays loaded per page in the watch log' },
-  { key: 'lists', label: 'Lists', desc: 'Lists shown per page on the Lists page' },
-  { key: 'listItems', label: 'List items', desc: 'Items loaded per page inside a list' },
-  { key: 'collection', label: 'Collection', desc: 'Discs & items per page in your collection' },
-]
-
-// Above this many items, switching a context to "All" prompts a performance
-// confirmation first - rendering an unpaged list this large can be slow.
-const PAGINATION_WARN_THRESHOLD = 250
-
-function PaginationSection() {
-  const settings = useStore(s => s.settings)
-  const updateSettings = useStore(s => s.updateSettings)
-  const library = useStore(s => s.library)
-  const watchHistory = useStore(s => s.watchHistory)
-  const lists = useStore(s => s.lists)
-  const collection = useStore(s => s.collection)
-  const pag = settings.pagination ?? DEFAULT_PAGINATION
-  const [confirmAll, setConfirmAll] = useState<keyof PaginationSettings | null>(null)
-
-  // How many items "All" would render for each context. listItems uses the
-  // largest single list, since that's the worst case for the List detail view.
-  const counts = useMemo<Record<keyof PaginationSettings, number>>(() => ({
-    library: Object.keys(library).length,
-    log: watchHistory.length,
-    lists: lists.length,
-    listItems: lists.reduce((max, l) => Math.max(max, l.itemIds.length), 0),
-    collection: collection.length,
-  }), [library, watchHistory, lists, collection])
-
-  const apply = (key: keyof PaginationSettings, value: number) => {
-    updateSettings({ pagination: { ...pag, [key]: value } })
-  }
-
-  const handleChange = (key: keyof PaginationSettings, value: number) => {
-    // Only warn when "All" (0) is chosen on a sizeable data set. Otherwise apply
-    // immediately. Deferring leaves the Select on its previous value (it's
-    // controlled by pag[key]) until the user confirms.
-    if (value === 0 && counts[key] >= PAGINATION_WARN_THRESHOLD) {
-      setConfirmAll(key)
-      return
-    }
-    apply(key, value)
-  }
-
-  const confirmCtx = confirmAll ? PAGINATION_CONTEXTS.find((c) => c.key === confirmAll) : null
-
-  return (
-    <section className="space-y-4">
-      <SectionHeader icon={<ListOrdered className="h-4 w-4" />} title="Pagination" />
-      <p className="text-sm text-muted-foreground">
-        Choose how many items load at once in each view. Smaller pages render faster on a large library;
-        pick "All" to load everything and hide the Load More button.
-      </p>
-      <div className="rounded-lg border border-border/50 bg-card divide-y divide-border/50">
-        {PAGINATION_CONTEXTS.map(({ key, label, desc }) => (
-          <div key={key} className="flex items-center justify-between gap-4 p-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{label}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>
-            </div>
-            <Select
-              value={String(pag[key] ?? DEFAULT_PAGINATION[key])}
-              onValueChange={(v) => handleChange(key, Number(v))}
-            >
-              <SelectTrigger aria-label={label} className="h-8 w-24 text-xs flex-shrink-0"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {PAGE_SIZE_OPTIONS.map((n) => (
-                  <SelectItem key={n} value={String(n)}>{n === 0 ? 'All' : n}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ))}
-      </div>
-
-      <ConfirmDialog
-        open={confirmAll !== null}
-        title="Show all items?"
-        action="Show all anyway"
-        onConfirm={() => { if (confirmAll) apply(confirmAll, 0); setConfirmAll(null) }}
-        onClose={() => setConfirmAll(null)}
-      >
-        Your {confirmCtx?.label.toLowerCase()} currently holds{' '}
-        <span className="font-medium text-foreground tabular-nums">
-          {confirmAll ? counts[confirmAll].toLocaleString() : ''}
-        </span>{' '}
-        items. Loading them all at once instead of in pages may result in long load times and
-        worse performance. You can switch back to a paged size at any time.
-      </ConfirmDialog>
-    </section>
-  )
-}
-
 function CacheSection() {
   const settings = useStore(s => s.settings)
   const updateSettings = useStore(s => s.updateSettings)
@@ -1233,7 +1133,7 @@ function CacheSection() {
   const [clearing, setClearing] = useState<CacheCategory | 'all' | null>(null)
   const [expanded, setExpanded] = useState<CacheCategory | null>(null)
   const [expandedEntries, setExpandedEntries] = useState<db.CacheEntryDetail[]>([])
-  const [visibleCount, setVisibleCount] = useState(50)
+  const [visibleCount, listEnd] = useVisibleCount(expandedEntries.length, expanded ?? '')
   const [clearCacheConfirm, setClearCacheConfirm] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -1257,11 +1157,9 @@ function CacheSection() {
     if (expanded === cat) {
       setExpanded(null)
       setExpandedEntries([])
-      setVisibleCount(50)
     } else {
       setExpanded(cat)
       setExpandedEntries(db.getCacheEntries(cat))
-      setVisibleCount(50)
     }
   }
 
@@ -1455,14 +1353,7 @@ function CacheSection() {
                               </div>
                             ))}
                           </div>
-                          {visibleCount < expandedEntries.length && (
-                            <button
-                              onClick={() => setVisibleCount((n) => n + 50)}
-                              className="w-full py-1.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-secondary/30 transition-colors border-t border-border/40 cursor-pointer"
-                            >
-                              Load more ({expandedEntries.length - visibleCount} remaining)
-                            </button>
-                          )}
+                          {listEnd}
                         </>
                       )}
                     </div>

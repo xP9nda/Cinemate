@@ -2,7 +2,7 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { differenceInYears, format, formatDistanceToNow, parseISO } from 'date-fns'
 import type { KeyboardEvent } from 'react'
-import type { AppSettings, LibraryEntry, PaginationSettings, RatingSystem, TimeFormat } from '../types'
+import type { AppSettings, LibraryEntry, RatingSystem, TimeFormat } from '../types'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -13,26 +13,6 @@ export function entryOf(library: Record<string, LibraryEntry>, type: string | un
   return type === 'tv' || type === 'anime'
     ? library[`tv:${tmdbId}`] ?? library[`anime:${tmdbId}`]
     : library[`movie:${tmdbId}`]
-}
-
-// Default page size per paginated view. 0 in settings means "show all".
-export const DEFAULT_PAGINATION: PaginationSettings = {
-  library: 50,
-  log: 50,
-  lists: 50,
-  listItems: 100,
-  collection: 50,
-}
-
-// Page-size options offered in Settings. '0' (-> All) disables paging.
-export const PAGE_SIZE_OPTIONS = [25, 50, 100, 200, 0] as const
-
-// Resolve a stored pagination value to an effective limit. A missing value
-// falls back to the default; 0 (or negative) means "no limit" -> Infinity, so
-// `slice(0, limit)` returns everything and "Load More" never appears.
-export function resolvePageSize(size: number | undefined, fallback: number): number {
-  const n = size ?? fallback
-  return n <= 0 ? Infinity : n
 }
 
 export const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p'

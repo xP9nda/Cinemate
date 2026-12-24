@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search as SearchIcon } from 'lucide-react'
 import { searchMulti, searchMovies, searchTV, searchPeople, isAnime } from '../lib/tmdb'
@@ -29,7 +29,10 @@ const isPerson = (r: Found): r is PersonResult => r.media_type === 'person'
 
 /** One page of results, each marked as what it is: only mixed results come with that. */
 async function search(tab: TabValue, query: string, page: number): Promise<{ results: Found[]; total_pages: number }> {
-  if (tab === 'all') return searchMulti(query, page)
+  if (tab === 'all') {
+    const data = await searchMulti(query, page)
+    return { ...data, results: [...data.results].sort((a, b) => Number(isPerson(a)) - Number(isPerson(b))) }
+  }
   if (tab === 'person') {
     const data = await searchPeople(query, page)
     return { ...data, results: data.results.map((p) => ({ ...p, media_type: 'person' })) }
@@ -69,8 +72,15 @@ export function Search() {
   const pages = usePages(fetchPage)
   useEffect(() => { scrollRef.current?.scrollTo(0, 0) }, [fetchPage])
 
-  const titles = pages.items.filter((r): r is TMDbSearchResult => !isPerson(r))
-  const people = pages.items.filter(isPerson)
+  // The titles of a page and then its people, page after page: with all titles first, every
+  // page that loads while scrolling would push the people away.
+  const parts: Array<{ titles: TMDbSearchResult[]; people: PersonResult[] }> = []
+  for (const r of pages.items) {
+    let part = parts[parts.length - 1]
+    if (!part || (part.people.length > 0 && !isPerson(r))) parts.push(part = { titles: [], people: [] })
+    if (isPerson(r)) part.people.push(r)
+    else part.titles.push(r)
+  }
 
   return (
     <div className="flex flex-col h-full">
@@ -117,38 +127,42 @@ export function Search() {
             </div>
           ) : pages.items.length > 0 ? (
             <div className="space-y-8">
-              {titles.length > 0 && (
-                <PosterGrid items={titles} cardWidth={150} stretch>
-                  {(item) => <MediaCard key={`${item.media_type}:${item.id}`} item={item} backLabel="Search" />}
-                </PosterGrid>
-              )}
-
-              {people.length > 0 && (
-                <section>
-                  {tab === 'all' && (
-                    <h3 className="text-sm font-semibold text-muted-foreground mb-3">People</h3>
+              {parts.map(({ titles, people }, i) => (
+                <Fragment key={i}>
+                  {titles.length > 0 && (
+                    <PosterGrid items={titles} cardWidth={150} stretch>
+                      {(item) => <MediaCard key={`${item.media_type}:${item.id}`} item={item} backLabel="Search" />}
+                    </PosterGrid>
                   )}
-                  <div className="flex flex-wrap gap-3">
-                    {people.map((p) => <PersonCard key={p.id} person={p} />)}
-                  </div>
-                </section>
-              )}
 
-              <LoadMore pages={pages} />
+                  {people.length > 0 && (
+                    <section>
+                      {tab === 'all' && (
+                        <h3 className="text-sm font-semibold text-muted-foreground mb-3">People</h3>
+                      )}
+                      <div className="flex flex-wrap gap-3">
+                        {people.map((p) => <PersonCard key={p.id} person={p} />)}
+                      </div>
+                    </section>
+                  )}
+                </Fragment>
+              ))}
+
+              <LoadMore pages={pages} shown={pages.items.length} />
             </div>
           ) : pages.error ? (
             <EmptyState
               icon={SearchIcon}
               title="Something went wrong"
               description={pages.error}
-              action={<LoadMore pages={pages} />}
+              action={<LoadMore pages={pages} shown={0} />}
             />
           ) : pages.page < pages.totalPages ? (
             <EmptyState
               icon={SearchIcon}
               title="No matches so far"
               description={`There are more results for "${term}" to look through.`}
-              action={<LoadMore pages={pages} />}
+              action={<LoadMore pages={pages} shown={0} />}
             />
           ) : (
             <EmptyState

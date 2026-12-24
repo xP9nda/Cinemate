@@ -166,7 +166,7 @@ export function Discover() {
                 {(item) => <MediaCard key={`${item.media_type}:${item.id}`} item={item} backLabel="Discover" width={CARD_WIDTH} />}
               </PosterGrid>
               {hidden > 0 && <p className="pt-4 text-center text-xs text-muted-foreground">{hidden} hidden, already in your library</p>}
-              <LoadMore pages={pages} />
+              <LoadMore pages={pages} shown={shown.length} />
             </>
           ) : hidden > 0 ? (
             <EmptyState
@@ -175,10 +175,10 @@ export function Discover() {
               description={pages.page < pages.totalPages
                 ? `The first ${hidden} matches are all in your library.`
                 : 'Everything that matches is already in your library.'}
-              action={<LoadMore pages={pages} />}
+              action={<LoadMore pages={pages} shown={shown.length} />}
             />
           ) : pages.error ? (
-            <EmptyState icon={Film} title="Something went wrong" description={pages.error} action={<LoadMore pages={pages} />} />
+            <EmptyState icon={Film} title="Something went wrong" description={pages.error} action={<LoadMore pages={pages} shown={shown.length} />} />
           ) : pages.page === 0 ? (
             <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, ${CARD_WIDTH}px)` }}>
               {Array.from({ length: 16 }, (_, i) => <MediaCardSkeleton key={i} width={CARD_WIDTH} />)}

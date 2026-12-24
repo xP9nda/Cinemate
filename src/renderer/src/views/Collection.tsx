@@ -1,9 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Archive, Plus, Trash2, Search, Film, Tv, Package, Edit2, X, Filter } from 'lucide-react'
 import { useStore } from '../lib/store'
-import { cn, fmtDate, posterUrl, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
+import { cn, fmtDate, posterUrl } from '../lib/utils'
 import { EmptyState } from '../components/shared/EmptyState'
+import { useVisibleCount } from '../components/shared/LoadMore'
 import { CollectionForm, FORMAT_LABELS, FORMAT_COLORS } from '../components/shared/CollectionForm'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { TabButtons } from '../components/shared/TabButtons'
@@ -19,8 +20,6 @@ export function Collection() {
   const navigate = useNavigate()
   const collection = useStore(s => s.collection)
   const removeCollectionEntry = useStore(s => s.removeCollectionEntry)
-  const collectionPageSize = useStore(s => s.settings.pagination?.collection)
-  const PAGE_SIZE = resolvePageSize(collectionPageSize, DEFAULT_PAGINATION.collection)
 
   const [query, setQuery] = useState('')
   const [formatFilter, setFormatFilter] = useState<CollectionFormat | 'all'>('all')
@@ -28,7 +27,6 @@ export function Collection() {
   const [addOpen, setAddOpen] = useState(false)
   const [editEntry, setEditEntry] = useState<CollectionEntry | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
 
   const filtered = useMemo(() => {
     let items = [...collection].sort((a, b) => b.addedDate - a.addedDate)
@@ -41,10 +39,8 @@ export function Collection() {
     return items
   }, [collection, query, formatFilter, typeFilter])
 
-  const paged = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount])
-  const hasMore = paged.length < filtered.length
-
-  useEffect(() => { setVisibleCount(PAGE_SIZE) }, [query, formatFilter, typeFilter, PAGE_SIZE])
+  const listed = [query, formatFilter, typeFilter].join()
+  const [visibleCount, listEnd] = useVisibleCount(filtered.length, listed)
 
   const formatCounts = useMemo(() => {
     const counts: Partial<Record<CollectionFormat, number>> = {}
@@ -122,7 +118,8 @@ export function Collection() {
         </div>}
       </div>
 
-      <ScrollArea className="flex-1">
+      {/* The key makes another filter start from the top. */}
+      <ScrollArea key={listed} className="flex-1">
         <div className="p-4">
           {collection.length === 0 ? (
             <EmptyState
@@ -135,7 +132,7 @@ export function Collection() {
           ) : (
             <>
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' }}>
-              {paged.map((item) => {
+              {filtered.slice(0, visibleCount).map((item) => {
                 // Linked by its id, so it opens even when the title isn't in the library.
                 const open = item.mediaId
                   ? () => navigate(`/detail/${item.mediaId!.replace(':', '/')}`, { state: { backLabel: 'Collection' } })
@@ -219,13 +216,7 @@ export function Collection() {
                 )
               })}
             </div>
-            {hasMore && (
-              <div className="flex justify-center pt-4">
-                <Button variant="outline" onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}>
-                  Load More ({filtered.length - paged.length} remaining)
-                </Button>
-              </div>
-            )}
+            {listEnd}
             </>
           )}
         </div>

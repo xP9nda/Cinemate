@@ -4,11 +4,12 @@ import { Clock, Trash2, Star, Search, CheckSquare, Square, X, Filter, Edit2, Rep
 import { useStore } from '../lib/store'
 import {
   cn, posterUrl, dayKey, episodeLabel, fmtDate, fmtRating, fmtRelative, fmtRuntime, timePattern, normalizeTag,
-  readChoice, resolvePageSize, DEFAULT_PAGINATION, GENRE_NAMES, effectiveRating
+  readChoice, GENRE_NAMES, effectiveRating
 } from '../lib/utils'
 import { playMinutes } from '../lib/mediaStats'
 import { playsOf } from '../lib/plays'
 import { EmptyState } from '../components/shared/EmptyState'
+import { useVisibleCount } from '../components/shared/LoadMore'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ScrollArea } from '../components/ui/scroll-area'
@@ -203,8 +204,6 @@ export function Log() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [confirmBulk, setConfirmBulk] = useState(false)
   const [editingEntry, setEditingEntry] = useState<WatchHistoryEntry | null>(null)
-  const PAGE_SIZE = resolvePageSize(settings.pagination?.log, DEFAULT_PAGINATION.log)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [view, setView] = useState<ViewMode>(() => readChoice(VIEW_LS_KEY, ['grid', 'list'], 'list'))
 
   useEffect(() => { localStorage.setItem(VIEW_LS_KEY, view) }, [view])
@@ -340,16 +339,15 @@ export function Log() {
     return items
   }, [watchHistory, library, filters, episodeKeyParam, mediaIdParam, dateParam, monthDayParam])
 
-  // Reset pagination when the filter/sort criteria change - but NOT when the
-  // underlying watchHistory mutates (e.g. editing a single entry). Depending on
-  // `filtered` here would collapse the list back to 50 and reset scroll on every
-  // edit; depending on the criteria keeps the loaded page intact across edits.
-  useEffect(() => { setVisibleCount(PAGE_SIZE) }, [
-    filters, episodeKeyParam, mediaIdParam, dateParam, monthDayParam, PAGE_SIZE,
-  ])
+  // Named by the filters, not by `filtered`: that changes with every edit of a play,
+  // which would fold the list back to its first part.
+  const listed = JSON.stringify([filters, episodeKeyParam, mediaIdParam, dateParam, monthDayParam, view])
+  const [visibleCount, listEnd] = useVisibleCount(filtered.length, listed)
+  const pageRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { pageRef.current?.scrollIntoView() }, [listed])   // another choice starts from the top
 
-  // Each group whole, so that its totals are right even where the page ends part-way
-  // through it, and with how many of its entries the page shows.
+  // Each group whole, so that its totals are right even where the drawn part ends inside
+  // it, and with how many of its entries are drawn.
   const grouped = useMemo<Array<{ label: string; entries: WatchHistoryEntry[]; shown: number }>>(() => {
     const groupBy = settings.logGroupBy ?? 'month'
     // Grouping only makes sense in chronological order; for rating sorts (or when
@@ -435,7 +433,7 @@ export function Log() {
   return (
     <>
     <ScrollArea className="h-full">
-      <div className="view-container p-4 w-full">
+      <div ref={pageRef} className="view-container p-4 w-full">
         {/* Header */}
         <div className="flex flex-wrap items-center gap-3 mb-3">
           <div className="flex-1 min-w-0">
@@ -654,11 +652,15 @@ export function Log() {
         {filtered.length === 0 ? (
           <EmptyState icon={Search} title="No results" description="Try adjusting your search or filters." />
         ) : (
-          <div className="space-y-8">
+          // Not space-y: for each play, that rule walks back through all plays before it.
+          <div className="flex flex-col gap-8">
             {grouped.map(({ label, entries, shown }) => {
               const Item = view === 'grid' ? LogCard : LogRow
+              // Groups are skipped whole, very long ones play by play. Never both: a play in a skipped
+              // group only gets its real height once it is on screen, and moves everything below it.
+              const long = entries.length > 500
               return (
-                <section key={label}>
+                <section key={label} style={long ? undefined : offScreen(Math.min(shown, entries.length) * 96)}>
                   {label && (
                     <h2 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 sticky top-0 bg-background py-1">
                       <span>{label}</span>
@@ -680,6 +682,7 @@ export function Log() {
                         timeFormat={settings.timeFormat}
                         selectMode={selectMode}
                         selected={selected.has(h.id)}
+                        skip={long}
                         onSelect={selectEntry}
                         onNavigate={goToDetail}
                         onEdit={editEntry}
@@ -690,21 +693,7 @@ export function Log() {
                 </section>
               )
             })}
-            {visibleCount < filtered.length && (
-              <div className="flex flex-col items-center gap-1.5 pt-2 pb-4">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-                >
-                  Load more
-                </Button>
-                <p className="text-[11px] text-muted-foreground">
-                  Showing {Math.min(visibleCount, filtered.length)} of {filtered.length}
-                </p>
-              </div>
-            )}
+            {listEnd}
           </div>
         )}
       </div>
@@ -1031,6 +1020,12 @@ function BulkActionBar({
   )
 }
 
+// The browser skips what is off screen: with 3000 plays drawn, the edit dialog took 0.3 s to open.
+// `height` stands in until it was drawn once.
+// shortcut: 0.2 s are left with 3000 plays drawn in one group (no grouping), draw only the visible ones if that matters
+const offScreen = (height: number): React.CSSProperties =>
+  ({ contentVisibility: 'auto', containIntrinsicSize: `0 auto ${height}px`, overflowClipMargin: '4px' })
+
 interface LogItemProps {
   entry: WatchHistoryEntry
   libEntry: LibraryEntry | undefined
@@ -1038,13 +1033,14 @@ interface LogItemProps {
   timeFormat: TimeFormat
   selectMode: boolean
   selected: boolean
+  skip: boolean   // while off screen
   onSelect: (id: string) => void
   onNavigate: (libEntry: LibraryEntry | undefined) => void
   onEdit: (entry: WatchHistoryEntry) => void
   onDelete: (id: string) => void
 }
 
-const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, onSelect, onNavigate, onEdit, onDelete }: LogItemProps) {
+const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, skip, onSelect, onNavigate, onEdit, onDelete }: LogItemProps) {
   const imgSrc = libEntry ? posterUrl(libEntry.posterPath, 'w92') : null
   const title = libEntry?.title ?? entry.mediaId
   const displayRating = effectiveRating(libEntry, entry.episodeKey)
@@ -1057,7 +1053,7 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
         selected && 'border-primary/40 bg-primary/5'
       )}
       onClick={selectMode ? () => onSelect(entry.id) : undefined}
-      style={{ contentVisibility: 'auto', containIntrinsicSize: '0 88px', ...(selectMode ? { cursor: 'pointer' } : {}) } as React.CSSProperties}
+      style={{ ...(skip ? offScreen(60) : {}), ...(selectMode ? { cursor: 'pointer' } : {}) }}
     >
       {selectMode && (
         <div className="flex-shrink-0 flex items-center self-center">
@@ -1130,7 +1126,7 @@ const LogRow = React.memo(function LogRow({ entry, libEntry, ratingSystem, timeF
   )
 })
 
-const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, onSelect, onNavigate, onEdit, onDelete }: LogItemProps) {
+const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, timeFormat, selectMode, selected, skip, onSelect, onNavigate, onEdit, onDelete }: LogItemProps) {
   const imgSrc = libEntry ? posterUrl(libEntry.posterPath, 'w300') : null
   const title = libEntry?.title ?? entry.mediaId
   const displayRating = effectiveRating(libEntry, entry.episodeKey)
@@ -1152,6 +1148,7 @@ const LogCard = React.memo(function LogCard({ entry, libEntry, ratingSystem, tim
         selected && 'ring-2 ring-primary'
       )}
       onClick={handleClick}
+      style={skip ? offScreen(210) : undefined}
     >
       <div className="relative w-full aspect-[2/3] rounded-lg overflow-hidden bg-secondary ring-1 ring-border/40 group-hover:ring-primary/50 transition-all duration-200">
         {imgSrc ? (

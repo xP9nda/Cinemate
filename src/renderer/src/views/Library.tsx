@@ -8,7 +8,7 @@ import {
   aggregateEntryStats, entryTimeRemaining, entryEpisodesRemaining, entryLastWatchedAt, isRewatching, watchedEpisodeCount
 } from '../lib/mediaStats'
 import { playsOf } from '../lib/plays'
-import { cn, posterUrl, fmtDate, fmtRating, statusLabel, statusColor, mediaLabel, readChoice, resolvePageSize, DEFAULT_PAGINATION } from '../lib/utils'
+import { cn, posterUrl, fmtDate, fmtRating, statusLabel, statusColor, mediaLabel, readChoice } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
@@ -102,8 +102,6 @@ export function Library() {
   const [editEntry, setEditEntry] = useState<LibraryEntry | null>(null)
   const [removing, setRemoving] = useState<LibraryEntry | null>(null)
   const removingPlays = useStore(s => removing ? playsOf(s.watchHistory, removing.id).length : 0)
-  const [page, setPage] = useState(1)
-  const PAGE_SIZE = resolvePageSize(settings.pagination?.library, DEFAULT_PAGINATION.library)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const CARD_WIDTH = 160
@@ -176,12 +174,8 @@ export function Library() {
     })
   }, [scopedEntries, search, sort, sortDir, tab])
 
-  const paged = filtered.slice(0, page * PAGE_SIZE)
-  const hasMore = paged.length < filtered.length
-
   // Another view of the library starts from the top.
   useEffect(() => {
-    setPage(1)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [tab, search, mediaFilter, sort, sortDir, view])
 
@@ -297,7 +291,7 @@ export function Library() {
                 : 'Start tracking by searching for movies and TV shows.'}
             />
           ) : (view === 'grid' || tab === 'in_progress') ? (
-            <PosterGrid items={paged} cardWidth={CARD_WIDTH}>
+            <PosterGrid items={filtered} cardWidth={CARD_WIDTH}>
               {(entry) => tab === 'in_progress' ? (
                 <ContinueWatchingCard
                   key={entry.id}
@@ -319,8 +313,8 @@ export function Library() {
               )}
             </PosterGrid>
           ) : (
-            <div className="space-y-1.5 w-full min-w-0">
-              {paged.map((entry) => (
+            <PosterGrid key="list" items={filtered} cardWidth={Infinity} rowHeight={92} gap={6} stretch>
+              {(entry) => (
                 <ListRow
                   key={entry.id}
                   entry={entry}
@@ -330,15 +324,8 @@ export function Library() {
                   onUndoRewatch={tab === 'rewatching' ? handleUndoRewatch : undefined}
                   onUndrop={tab === 'dropped' ? handleUndrop : undefined}
                 />
-              ))}
-            </div>
-          )}
-          {hasMore && (
-            <div className="flex justify-center pt-6">
-              <Button variant="outline" onClick={() => setPage((p) => p + 1)}>
-                Load More ({filtered.length - paged.length} remaining)
-              </Button>
-            </div>
+              )}
+            </PosterGrid>
           )}
         </div>
       </div>

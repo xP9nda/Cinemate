@@ -3,7 +3,7 @@ import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, Collecti
 import * as db from './db'
 import { setApiKey, setCountry, setTTL } from './tmdb'
 import { computeRuleItemIds, arraysEqualSet } from './rulesEngine'
-import { DEFAULT_PAGINATION, convertRating, countryOf, normalizeTag, ratingDateProxy, parseDateMs } from './utils'
+import { convertRating, countryOf, normalizeTag, ratingDateProxy, parseDateMs } from './utils'
 import { latestEpisodePlays, latestPlayDate, playsOf } from './plays'
 import { MediaActions, hasUserData, type MediaTarget, type CatalogEpisode } from './mediaActions'
 import { computeEntryStats, watchedEpisodeCount } from './mediaStats'
@@ -173,7 +173,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoScrollToNextEpisode: true,
   markCaughtUpAsWatched: true,
   cacheTTL: { search: 1, detail: 7, genres: 30 },
-  pagination: DEFAULT_PAGINATION,
   sidebarConfig: { order: [], hidden: [] },
   setupComplete: false,
   ratingTimestampsBackfilled: false,

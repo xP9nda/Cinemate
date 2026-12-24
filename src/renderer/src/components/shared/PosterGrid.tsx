@@ -4,7 +4,8 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 interface PosterGridProps<T> {
   items: readonly T[]
   children: (item: T) => React.ReactNode   // the card, with its key
-  cardWidth: number
+  cardWidth: number                        // Infinity for a list: one item per row
+  rowHeight?: number                       // until a row is measured, a poster's when left out
   gap?: number
   stretch?: boolean                        // widen the cards until they fill the row
 }
@@ -24,7 +25,7 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
  * screen. It scrolls with the nearest scrolling element around it, below whatever else
  * that holds.
  */
-export function PosterGrid<T>({ items, children, cardWidth, gap = 12, stretch }: PosterGridProps<T>) {
+export function PosterGrid<T>({ items, children, cardWidth, rowHeight = Math.round(cardWidth * 1.5), gap = 12, stretch }: PosterGridProps<T>) {
   const gridRef = useRef<HTMLDivElement>(null)
   const scrollerRef = useRef<HTMLElement | null>(null)
   const [{ columns, top }, setLayout] = useState({ columns: 1, top: 0 })
@@ -49,7 +50,7 @@ export function PosterGrid<T>({ items, children, cardWidth, gap = 12, stretch }:
   const virtualizer = useVirtualizer({
     count: Math.ceil(items.length / columns),
     getScrollElement: () => scrollerRef.current,
-    estimateSize: () => Math.round(cardWidth * 1.5),
+    estimateSize: () => rowHeight,
     gap,
     overscan: 3,
     scrollMargin: top,
