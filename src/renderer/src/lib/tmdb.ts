@@ -1,4 +1,5 @@
 import { getCache, setCache } from './db'
+import { mapLimit } from './utils'
 import type {
   TMDbMovie, TMDbTV, TMDbSeason, TMDbSearchResult,
   TMDbGenre, TMDbPerson, TMDbPersonDetails
@@ -17,11 +18,12 @@ export function setTTL(cfg: { search: number; detail: number; genres: number }):
   TTL.genres = cfg.genres * 24 * 60 * 60 * 1000
 }
 
-// Token bucket rate limiting
-let tokens = 35
+// Token bucket rate limiting. TMDb allows roughly 40 requests a second; a bucket of
+// 20 stays under that even when a full bucket and its refill land back to back.
+const MAX_TOKENS = 20
+const REFILL_RATE = 1000 // ms per refill cycle
+let tokens = MAX_TOKENS
 let lastRefill = Date.now()
-const MAX_TOKENS = 35
-const REFILL_RATE = 10_000 // ms per refill cycle
 const requestQueue: Array<() => void> = []
 let draining = false
 
@@ -82,16 +84,27 @@ class TMDbError extends Error {
   }
 }
 
-function scrubError(err: unknown): string {
-  if (!_apiKey) return err instanceof Error ? err.message : String(err)
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.split(_apiKey).join('[redacted]')
+type Params = Record<string, string | number>
+
+const cacheKeyFor = (path: string, params: Params): string => `tmdb:${path}:${JSON.stringify(params)}`
+
+// Requests under way, so two parts of the app asking for the same thing at the
+// same moment (a page and its background stats) share one answer.
+const inFlight = new Map<string, Promise<unknown>>()
+
+function apiFetch<T>(path: string, params: Params = {}, ttl?: number): Promise<T> {
+  const cacheKey = cacheKeyFor(path, params)
+  let request = inFlight.get(cacheKey) as Promise<T> | undefined
+  if (!request) {
+    request = fetchFresh<T>(cacheKey, path, params, ttl).finally(() => inFlight.delete(cacheKey))
+    inFlight.set(cacheKey, request)
+  }
+  return request
 }
 
-async function apiFetch<T>(path: string, params: Record<string, string | number> = {}, ttl?: number): Promise<T> {
+async function fetchFresh<T>(cacheKey: string, path: string, params: Params, ttl?: number): Promise<T> {
   if (!_apiKey) throw new TMDbError(401, 'No API key configured. Please add your TMDb API key in Settings.')
 
-  const cacheKey = `tmdb:${path}:${JSON.stringify(params)}`
   if (ttl) {
     const cached = await getCache<T>(cacheKey)
     if (cached) return cached
@@ -105,23 +118,24 @@ async function apiFetch<T>(path: string, params: Record<string, string | number>
 
   const MAX_RETRIES = 3
   let attempt = 0
-  let lastErr: unknown = null
+  let lastErr = new TMDbError(503, "TMDb can't be reached. Check your internet connection and try again.")
   while (attempt < MAX_RETRIES) {
     let res: Response
     try {
       res = await fetch(url.toString())
-    } catch (err) {
-      // Network failure - backoff and retry. Never include the URL (contains key).
-      lastErr = err
+    } catch {
+      // Network failure - backoff and retry
       attempt++
       if (attempt >= MAX_RETRIES) break
       await new Promise((r) => setTimeout(r, 500 * 2 ** (attempt - 1)))
       continue
     }
     if (res.status === 429) {
+      lastErr = new TMDbError(429, 'TMDb is limiting requests right now. Try again in a minute.')
+      attempt++
+      if (attempt >= MAX_RETRIES) break
       const retryAfter = Number(res.headers.get('Retry-After') || 10)
       await new Promise((r) => setTimeout(r, retryAfter * 1000))
-      attempt++
       continue
     }
     if (res.status >= 500 && res.status < 600) {
@@ -141,14 +155,26 @@ async function apiFetch<T>(path: string, params: Record<string, string | number>
     }
     try {
       const data = await res.json() as T
-      if (ttl) await setCache(cacheKey, data, ttl)
+      if (ttl) setCache(cacheKey, data, ttl)
       return data
-    } catch (err) {
-      throw new TMDbError(res.status, `Failed to parse TMDb response: ${scrubError(err)}`)
+    } catch {
+      throw new TMDbError(res.status, 'TMDb sent an answer that could not be read. Try again.')
     }
   }
-  if (lastErr instanceof TMDbError) throw lastErr
-  throw new TMDbError(503, `TMDb request failed after retries: ${scrubError(lastErr)}`)
+  throw lastErr
+}
+
+/**
+ * Whether TMDb accepts this key. Only a clear rejection counts as a no: being
+ * offline must not stop anyone from saving a key.
+ */
+export async function isApiKeyAccepted(key: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${BASE}/authentication?api_key=${encodeURIComponent(key)}`)
+    return res.status !== 401
+  } catch {
+    return true
+  }
 }
 
 // Search
@@ -169,16 +195,35 @@ export async function searchPeople(query: string, page = 1): Promise<{ results: 
 }
 
 // Details
+const MOVIE_EXTRAS = { append_to_response: 'credits,videos,recommendations,external_ids' }
+const TV_EXTRAS = { append_to_response: 'credits,videos,recommendations,aggregate_credits,external_ids' }
+
 export async function getMovie(id: number): Promise<TMDbMovie> {
-  return apiFetch(`/movie/${id}`, { append_to_response: 'credits,videos,recommendations,similar,external_ids' }, TTL.detail)
+  return apiFetch(`/movie/${id}`, MOVIE_EXTRAS, TTL.detail)
 }
 
 export async function getTV(id: number): Promise<TMDbTV> {
-  return apiFetch(`/tv/${id}`, { append_to_response: 'credits,videos,recommendations,similar,aggregate_credits,external_ids' }, TTL.detail)
+  return apiFetch(`/tv/${id}`, TV_EXTRAS, TTL.detail)
 }
 
 export async function getSeason(tvId: number, seasonNumber: number): Promise<TMDbSeason> {
   return apiFetch(`/tv/${tvId}/season/${seasonNumber}`, {}, TTL.detail)
+}
+
+/**
+ * Every regular season of a show with its episodes; specials (season 0) are left
+ * out because they never count toward finishing a show. A season TMDb lists but has
+ * no page for is skipped. Any other failure throws, so a dropped connection can't
+ * make a show look shorter than it is.
+ */
+export async function getRegularSeasons(tv: Pick<TMDbTV, 'id' | 'seasons'>): Promise<TMDbSeason[]> {
+  const numbers = (tv.seasons ?? []).map((s) => s.season_number).filter((n) => n > 0)
+  // Limited so a 30-season show doesn't starve every other request.
+  const seasons = await mapLimit(numbers, 4, (n) => getSeason(tv.id, n).catch((err) => {
+    if (err instanceof TMDbError && err.status === 404) return null
+    throw err
+  }))
+  return seasons.filter((s): s is TMDbSeason => s != null)
 }
 
 export async function getPerson(id: number): Promise<TMDbPersonDetails> {
@@ -218,12 +263,16 @@ export interface TVBasic {
   origin_country?: string[]
 }
 
+// The full record a detail page caches holds everything these need, and both live
+// in the same cache file, so use it when it's there instead of replacing it.
 export async function getMovieBasic(id: number): Promise<MovieBasic> {
-  return apiFetch(`/movie/${id}`, {}, TTL.detail)
+  const full = await getCache<TMDbMovie>(cacheKeyFor(`/movie/${id}`, MOVIE_EXTRAS))
+  return full ?? apiFetch(`/movie/${id}`, {}, TTL.detail)
 }
 
 export async function getTVBasic(id: number): Promise<TVBasic> {
-  return apiFetch(`/tv/${id}`, {}, TTL.detail)
+  const full = await getCache<TVBasic>(cacheKeyFor(`/tv/${id}`, TV_EXTRAS))
+  return full ?? apiFetch(`/tv/${id}`, {}, TTL.detail)
 }
 
 export async function searchMoviesWithYear(query: string, year?: number): Promise<{ results: TMDbSearchResult[] }> {
@@ -232,10 +281,7 @@ export async function searchMoviesWithYear(query: string, year?: number): Promis
   return apiFetch('/search/movie', params, TTL.search)
 }
 
-// Anime helper - TV shows with genre 16 (Animation) from Japan
-export function isAnime(result: TMDbSearchResult): boolean {
-  return (
-    (result.genre_ids?.includes(16) ?? false) &&
-    (result.origin_country?.includes('JP') ?? false)
-  )
+// Anime: TV shows with genre 16 (Animation) from Japan
+export function isAnime(show: { genre_ids?: number[]; origin_country?: string[] }): boolean {
+  return !!show.genre_ids?.includes(16) && !!show.origin_country?.includes('JP')
 }
