@@ -300,6 +300,13 @@ export function countryOf(settings: Pick<AppSettings, 'country'>): string {
   return settings.country || window.electron.app.country || 'US'
 }
 
+const COUNTRY_NAMES = new Intl.DisplayNames(['en'], { type: 'region' })
+
+/** "GB" -> "United Kingdom" */
+export function countryName(code: string): string {
+  return COUNTRY_NAMES.of(code) ?? code
+}
+
 /** Every TMDb movie and TV genre, by id. */
 export const GENRE_NAMES: Record<number, string> = {
   28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime',

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback, KeyboardEvent } from 'react'
 import { toast } from 'sonner'
-import { Key, User, Palette, Database, Download, Upload, Trash2, Eye, EyeOff, Camera, FolderOpen, Loader2, Check, Tag, Plus, X, Sliders, HardDrive, RefreshCw, ChevronDown, ChevronUp, ChevronRight, PanelLeft, ArrowDownToLine, CircleCheck, AlertCircle, RotateCw, ListOrdered } from 'lucide-react'
+import { Key, User, Palette, Database, Download, Upload, Trash2, Eye, EyeOff, Camera, FolderOpen, Loader2, Check, Tag, Plus, X, Sliders, HardDrive, RefreshCw, ChevronDown, ChevronUp, ChevronRight, PanelLeft, ArrowDownToLine, CircleCheck, AlertCircle, RotateCw, ListOrdered, Globe } from 'lucide-react'
 import { ImportDialog } from '../components/ImportDialog'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { useStore } from '../lib/store'
@@ -9,8 +9,8 @@ import { Progress } from '../components/ui/progress'
 import * as db from '../lib/db'
 import type { CacheStats, CacheCategory } from '../lib/db'
 import { parseBackup } from '../lib/importHelpers'
-import { isApiKeyAccepted } from '../lib/tmdb'
-import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, cn, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
+import { getCountries, isApiKeyAccepted } from '../lib/tmdb'
+import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, cn, countryName, countryOf, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
@@ -262,6 +262,11 @@ export function Settings() {
             </div>
           </div>
         </section>
+
+        <Separator />
+
+        {/* Country */}
+        <CountrySection />
 
         <Separator />
 
@@ -730,6 +735,50 @@ export function Settings() {
         This will permanently delete <strong>all data including your settings, API key, and cache</strong>. The app will close immediately. This cannot be undone.
       </ConfirmDialog>
     </ScrollArea>
+  )
+}
+
+function CountrySection() {
+  const country = useStore(s => s.settings.country)
+  const apiKey = useStore(s => s.settings.apiKey)
+  const updateSettings = useStore(s => s.updateSettings)
+  const [{ codes, error }, setList] = useState<{ codes: string[]; error?: string }>({ codes: [] })
+
+  useEffect(() => {
+    let current = true
+    getCountries()
+      .then((codes) => ({ codes }), (e) => ({ codes: [], error: e.message }))
+      .then((list) => { if (current) setList(list) })
+    return () => { current = false }
+  }, [apiKey])
+
+  // The current choice is always there, also when the list isn't.
+  const countries = [...new Set(country ? [...codes, country] : codes)]
+    .map((code) => ({ code, name: countryName(code) }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  return (
+    <section className="space-y-4">
+      <SectionHeader icon={<Globe className="h-4 w-4" />} title="Country" />
+      <p className="text-sm text-muted-foreground">
+        Used for the streaming services and age ratings on title pages.
+      </p>
+      <Select
+        value={country ?? 'auto'}
+        onValueChange={(v) => updateSettings({ country: v === 'auto' ? undefined : v })}
+      >
+        <SelectTrigger aria-label="Country" className="max-w-xs"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="auto">Automatic ({countryName(countryOf({}))})</SelectItem>
+          {countries.map(({ code, name }) => <SelectItem key={code} value={code}>{name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      {error && (
+        <p className="text-xs text-destructive flex items-center gap-1.5">
+          <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" /> The other countries could not be loaded. {error}
+        </p>
+      )}
+    </section>
   )
 }
 

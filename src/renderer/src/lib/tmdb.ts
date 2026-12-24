@@ -286,6 +286,12 @@ export async function getTVGenres(): Promise<{ genres: TMDbGenre[] }> {
   return apiFetch('/genre/tv/list', {}, TTL.genres)
 }
 
+/** The countries TMDb has streaming services for, as two-letter codes. */
+export async function getCountries(): Promise<string[]> {
+  return apiFetch('/watch/providers/regions', {}, TTL.genres,
+    (answer: { results: Array<{ iso_3166_1: string }> }) => answer.results.map((r) => r.iso_3166_1))
+}
+
 // Import helpers - lightweight fetches (no heavy append_to_response)
 export interface MovieBasic {
   id: number; title: string; poster_path: string | null; backdrop_path: string | null

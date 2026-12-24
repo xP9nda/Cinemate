@@ -26,6 +26,7 @@ import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { CastRow, type CastMember } from '../components/shared/CastRow'
 import { SpoilerText } from '../components/shared/SpoilerText'
 import { MediaCard } from '../components/shared/MediaCard'
+import { WhereToWatch } from '../components/shared/WhereToWatch'
 import { LogEntryModal } from '../components/shared/LogEntryModal'
 import { LogAllDialog } from '../components/shared/LogAllDialog'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
@@ -475,6 +476,8 @@ export function Detail() {
               </div>
             </div>
           </div>
+
+          <WhereToWatch watch={(movie ?? tv)?.watch} releaseDate={releaseDate} />
 
           {/* Tracking - flows straight under the top section: no card, no heading */}
           <div className="mt-6 space-y-3">

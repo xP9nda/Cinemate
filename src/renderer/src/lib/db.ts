@@ -487,6 +487,7 @@ function labelForCacheEntry(
   if (path.startsWith('/tv/')) return { label: String(d.name ?? path), sublabel: 'TV Show' }
   if (path.startsWith('/person/')) return { label: String(d.name ?? path), sublabel: 'Person' }
   if (path.startsWith('/genre/')) return { label: path.includes('movie') ? 'Movie Genres' : 'TV Genres' }
+  if (path === '/watch/providers/regions') return { label: 'Countries' }
 
   if (path.startsWith('/trending/')) {
     const [, , type, period] = path.split('/')
