@@ -149,7 +149,7 @@ export function Settings() {
   const handleClearEverythingAndClose = async () => {
     try {
       await db.deleteEntireDataFolder()
-      window.electron.window.close()
+      window.close()
     } catch {
       setClearEverythingConfirm(false)
       toast.error('Not everything could be deleted. Close other programs that use the data folder and try again.')

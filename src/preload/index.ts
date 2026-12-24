@@ -10,17 +10,6 @@ export type UpdaterEvent =
   | { type: 'error'; message: string }
 
 const api = {
-  window: {
-    minimize: () => ipcRenderer.invoke('window:minimize'),
-    maximize: () => ipcRenderer.invoke('window:maximize'),
-    close: () => ipcRenderer.invoke('window:close'),
-    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
-    onMaximized: (cb: (v: boolean) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, v: boolean) => cb(v)
-      ipcRenderer.on('window:maximized', handler)
-      return () => ipcRenderer.removeListener('window:maximized', handler)
-    }
-  },
   meta: {
     setTheme: (theme: 'dark' | 'light' | 'system') => ipcRenderer.invoke('meta:setTheme', theme)
   },

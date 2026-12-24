@@ -25,7 +25,7 @@ npm run dist     # Package as installer
 ```
 src/
   main/           Electron main process (BrowserWindow, IPC)
-  preload/        Context bridge (exposes window controls)
+  preload/        Context bridge (storage + updater IPC)
   renderer/src/
     App.tsx         Router + init
     globals.css     Tailwind + CSS custom properties (theme tokens)
@@ -69,5 +69,5 @@ grep -rn -e '—' -e '–' -e '·' -e '…' -e '“' -e '”' -e '’' -e '•' 
 - TMDb API key is required - enter it in Settings on first launch
 - All data is local (JSON files in the user data dir; no backend)
 - Theme tokens live in `globals.css` as CSS custom properties
-- Window frame is hidden; TitleBar.tsx handles minimize/maximize/close via IPC
+- Window frame is hidden; Electron draws the minimize/maximize/close buttons over TitleBar.tsx (titleBarOverlay in main/index.ts)
 - The `cn()` utility merges Tailwind classes (clsx + tailwind-merge)

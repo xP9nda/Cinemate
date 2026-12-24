@@ -196,18 +196,25 @@ ipcMain.handle('storage:deleteDataDir', () => removeDataFrom(getDataDir()))
 
 ipcMain.handle('meta:setTheme', (_, theme: 'dark' | 'light' | 'system') => {
   if (theme !== 'dark' && theme !== 'light' && theme !== 'system') return
+  nativeTheme.themeSource = theme
   if (theme !== loadMeta().theme) saveMeta({ theme })
 })
 
 // ─── Window creation ─────────────────────────────────────────────────────────
 
-function resolveStartupBackground(): string {
-  // Pick a background color that won't flash against the user's theme on
-  // cold start. We read the theme persisted to meta.json (written by the
-  // renderer whenever settings change); fall back to the OS preference.
-  const theme = loadMeta().theme ?? 'system'
-  const isDark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
-  return isDark ? '#1a1d27' : '#f5f5f7'
+// The page's --background, --foreground and --muted-foreground (globals.css), for what
+// is drawn around it: the window before the first paint, and the window buttons.
+function windowColors(): { background: string; glyph: string; dimGlyph: string } {
+  return nativeTheme.shouldUseDarkColors
+    ? { background: '#181b25', glyph: '#e4e1ef', dimGlyph: '#6a667f' }
+    : { background: '#f6f6f9', glyph: '#1b1929', dimGlyph: '#838099' }
+}
+
+// See-through, so the title bar itself is the background of the buttons. Electron still
+// takes the shade for hovering from the colour in front of the "00".
+function buttonColors(focused: boolean): { color: string; symbolColor: string } {
+  const { background, glyph, dimGlyph } = windowColors()
+  return { color: `${background}00`, symbolColor: focused ? glyph : dimGlyph }
 }
 
 function createWindow(): void {
@@ -217,10 +224,9 @@ function createWindow(): void {
     minWidth: 680,
     minHeight: 520,
     show: false,
-    frame: false,
     titleBarStyle: 'hidden',
-    titleBarOverlay: false,
-    backgroundColor: resolveStartupBackground(),
+    titleBarOverlay: { ...buttonColors(true), height: 32 },
+    backgroundColor: windowColors().background,
     autoHideMenuBar: true,
     icon: join(__dirname, '../../resources/icon.ico'),
     webPreferences: {
@@ -276,21 +282,13 @@ function createWindow(): void {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  // Window-specific IPC handlers (remove before re-registering in case of multiple windows)
-  ipcMain.removeHandler('window:minimize')
-  ipcMain.removeHandler('window:maximize')
-  ipcMain.removeHandler('window:close')
-  ipcMain.removeHandler('window:isMaximized')
-  ipcMain.handle('window:minimize', () => mainWindow.minimize())
-  ipcMain.handle('window:maximize', () => {
-    if (mainWindow.isMaximized()) mainWindow.restore()
-    else mainWindow.maximize()
-  })
-  ipcMain.handle('window:close', () => mainWindow.close())
-  ipcMain.handle('window:isMaximized', () => mainWindow.isMaximized())
-
-  mainWindow.on('maximize', () => mainWindow.webContents.send('window:maximized', true))
-  mainWindow.on('unmaximize', () => mainWindow.webContents.send('window:maximized', false))
+  // macOS has its own buttons and no setTitleBarOverlay.
+  const paintButtons = (focused: boolean): void => mainWindow.setTitleBarOverlay?.(buttonColors(focused))
+  const onThemeChange = (): void => paintButtons(mainWindow.isFocused())
+  mainWindow.on('focus', () => paintButtons(true))
+  mainWindow.on('blur', () => paintButtons(false))
+  nativeTheme.on('updated', onThemeChange)
+  mainWindow.on('closed', () => nativeTheme.off('updated', onThemeChange))
 }
 
 app.whenReady().then(() => {
@@ -307,6 +305,9 @@ app.whenReady().then(() => {
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
+
+  // Also what the page gets for prefers-color-scheme. Dark is the default in the settings.
+  nativeTheme.themeSource = loadMeta().theme ?? 'dark'
 
   initUpdater()
   createWindow()

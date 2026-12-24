@@ -142,7 +142,7 @@ src/
   main/           Electron main process (BrowserWindow, IPC, file storage)
     index.ts        App entry, window creation, storage IPC
     updater.ts      Auto-update (electron-updater) wiring + IPC
-  preload/        Context bridge (window controls, storage + updater IPC)
+  preload/        Context bridge (storage + updater IPC)
   renderer/src/
     App.tsx         Router + app init
     globals.css     Tailwind + CSS custom properties (theme tokens)
@@ -168,7 +168,7 @@ resources/        App icons (icon.ico / icon.png / icon.svg)
 Cinemate follows the standard Electron three-part split:
 
 - **Main process** (`src/main`) owns the `BrowserWindow`, native window controls, and all filesystem access. Reads and writes are atomic with a debounced flush so the JSON files are never left half-written.
-- **Preload** (`src/preload`) exposes a narrow, typed bridge to the renderer via `contextBridge`: window controls plus the storage IPC. The renderer has no direct Node or filesystem access.
+- **Preload** (`src/preload`) exposes a narrow, typed bridge to the renderer via `contextBridge`: the storage and updater IPC. The renderer has no direct Node or filesystem access.
 - **Renderer** (`src/renderer/src`) is the React app. State lives in a single Zustand store (`lib/store.ts`); persistence goes through `lib/db.ts`, which talks to the main process over IPC; TMDb access goes through `lib/tmdb.ts`, which is rate-limited and cached.
 
 ### Data model
@@ -183,7 +183,7 @@ All app types are defined in `src/renderer/src/types/index.ts`. The main persist
 
 ### Key notes for contributors
 
-- The window frame is hidden; `TitleBar.tsx` handles minimize/maximize/close via IPC.
+- The window frame is hidden: `TitleBar.tsx` is the bar to drag the window by, and Electron draws the minimize, maximize and close buttons over it in the app's colors (`titleBarOverlay` in `src/main/index.ts`).
 - Theme tokens live in `globals.css` as CSS custom properties.
 - The `cn()` utility merges Tailwind classes (clsx + tailwind-merge).
 - All persistence goes through the main process; the renderer never touches the filesystem directly.

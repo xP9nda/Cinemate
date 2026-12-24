@@ -33,7 +33,7 @@
 
     /* Sidebar */
     --sidebar-width: 220px;
-    --titlebar-height: 38px;
+    --titlebar-height: env(titlebar-area-height, 32px); /* set in src/main/index.ts */
   }
 
   .light {
@@ -115,9 +115,6 @@
   /* Drag region for titlebar */
   .titlebar-drag {
     -webkit-app-region: drag;
-  }
-  .titlebar-no-drag {
-    -webkit-app-region: no-drag;
   }
 }
 
