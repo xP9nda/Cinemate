@@ -8,6 +8,7 @@ import {
 
 import { getMovie, getRegularSeasons, getTV } from '../lib/tmdb'
 import { clearCacheForMedia, getCacheUsageForMedia } from '../lib/db'
+import { forgetScores } from '../lib/omdb'
 import { useStore } from '../lib/store'
 import { keyCrewGroups, type CrewGroup } from '../lib/credits'
 import { catalogFromSeasons, type MediaTarget } from '../lib/mediaActions'
@@ -23,6 +24,7 @@ import { Badge } from '../components/ui/badge'
 import { Skeleton } from '../components/ui/skeleton'
 import { Progress } from '../components/ui/progress'
 import { RatingInput } from '../components/shared/RatingInput'
+import { OtherScores } from '../components/shared/OtherScores'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { TabButtons } from '../components/shared/TabButtons'
 import { CastRow, type CastMember } from '../components/shared/CastRow'
@@ -301,6 +303,7 @@ export function Detail() {
     setResettingCache(true)
     try {
       await clearCacheForMedia(cacheType, tmdbId)
+      if (imdbId) await forgetScores(imdbId)
       setResetCacheConfirm(false)
       // Re-run the detail fetch; with the cache gone it goes back out to TMDb.
       // Seasons follow automatically once the fresh show object lands.
@@ -430,6 +433,7 @@ export function Detail() {
                 {voteAvg > 0 && (
                   <CommunityScore score={voteAvg} votes={voteCount} starClassName="h-3.5 w-3.5 fill-warning text-warning" />
                 )}
+                <OtherScores imdbId={imdbId} film={!!movie} />
                 {tv && (
                   <span className="flex items-center gap-1">
                     <Tv className="h-3.5 w-3.5" />

@@ -8,6 +8,7 @@ import { useUpdater } from '../lib/updater'
 import { Progress } from '../components/ui/progress'
 import * as db from '../lib/db'
 import type { CacheStats, CacheCategory } from '../lib/db'
+import { isOmdbKeyAccepted } from '../lib/omdb'
 import { parseBackup } from '../lib/importHelpers'
 import { getCountries, isApiKeyAccepted } from '../lib/tmdb'
 import { DEFAULT_PAGINATION, PAGE_SIZE_OPTIONS, cn, countryName, countryOf, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
@@ -261,6 +262,7 @@ export function Settings() {
               </Button>
             </div>
           </div>
+          <OmdbKeyField />
         </section>
 
         <Separator />
@@ -732,7 +734,7 @@ export function Settings() {
         onConfirm={handleClearEverythingAndClose}
         onClose={() => setClearEverythingConfirm(false)}
       >
-        This will permanently delete <strong>all data including your settings, API key, and cache</strong>. The app will close immediately. This cannot be undone.
+        This will permanently delete <strong>all data including your settings, API keys, and cache</strong>. The app will close immediately. This cannot be undone.
       </ConfirmDialog>
     </ScrollArea>
   )
@@ -885,6 +887,60 @@ function SidebarSection() {
         </DialogContent>
       </Dialog>
     </section>
+  )
+}
+
+function OmdbKeyField() {
+  const savedKey = useStore(s => s.settings.omdbKey)
+  const updateSettings = useStore(s => s.updateSettings)
+  const [key, setKey] = useState(savedKey ?? '')
+  const [showKey, setShowKey] = useState(false)
+  const [checking, setChecking] = useState(false)
+
+  const handleSave = async () => {
+    const omdbKey = key.trim() || null
+    if (checking) return
+    setChecking(true)
+    const accepted = !omdbKey || await isOmdbKeyAccepted(omdbKey)
+    setChecking(false)
+    if (!accepted) { toast.error('OMDb does not accept this key. Check that you copied the whole key and opened the activation link in their email.'); return }
+    await updateSettings({ omdbKey })
+    toast.success(omdbKey ? 'OMDb API key saved' : 'OMDb API key removed')
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="omdb-key">OMDb API Key</Label>
+      <p className="text-xs text-muted-foreground">
+        Optional: adds the scores of IMDb, Rotten Tomatoes and Metacritic to title pages.{' '}
+        <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2 hover:opacity-80">
+          Get your free key at omdbapi.com.
+        </a>
+      </p>
+      <div className="flex gap-2">
+        <div className="relative flex-1 max-w-md">
+          <Input
+            id="omdb-key"
+            type={showKey ? 'text' : 'password'}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder="Enter your OMDb API key..."
+            className="pr-9"
+            onKeyDown={(e) => e.key === 'Enter' && handleSave()}
+          />
+          <button
+            onClick={() => setShowKey(!showKey)}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            aria-label={showKey ? 'Hide OMDb API key' : 'Show OMDb API key'}
+          >
+            {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+        </div>
+        <Button size="sm" onClick={handleSave} disabled={checking}>
+          {checking ? 'Checking' : 'Save Key'}
+        </Button>
+      </div>
+    </div>
   )
 }
 

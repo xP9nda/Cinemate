@@ -288,7 +288,7 @@ const isFresh = (e: StoredCacheEntry): boolean => Date.now() <= e.fetchedAt + e.
 const sizeOf = (e: CacheEntry): number => (e.bytes ??= JSON.stringify(e.data).length)
 
 function cachePath(key: string): string {
-  return key.slice('tmdb:'.length).split(':')[0]
+  return key.split(':')[1]
 }
 
 function cacheKeyToFile(key: string): string {
@@ -486,6 +486,7 @@ function labelForCacheEntry(
   if (path.startsWith('/movie/')) return { label: String(d.title ?? path), sublabel: 'Movie' }
   if (path.startsWith('/collection/')) return { label: String(d.name ?? path), sublabel: 'Film series' }
   if (path.startsWith('/tv/')) return { label: String(d.name ?? path), sublabel: 'TV Show' }
+  if (path.startsWith('tt')) return { label: 'Scores from other sites', sublabel: `IMDb ${path}` }
   if (path.startsWith('/person/')) return { label: String(d.name ?? path), sublabel: 'Person' }
   if (path.startsWith('/genre/')) return { label: path.includes('movie') ? 'Movie Genres' : 'TV Genres' }
   if (path === '/watch/providers/regions') return { label: 'Countries' }

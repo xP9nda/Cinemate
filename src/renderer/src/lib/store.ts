@@ -154,6 +154,7 @@ export interface AppStore {
 
 const DEFAULT_SETTINGS: AppSettings = {
   apiKey: null,
+  omdbKey: null,
   username: 'Guest',
   avatar: null,
   theme: 'dark',

@@ -7,7 +7,7 @@ import type {
 } from '../types'
 
 const BASE = 'https://api.themoviedb.org/3'
-const TTL = {
+export const TTL = {
   search: 1 * 60 * 60 * 1000,
   detail: 7 * 24 * 60 * 60 * 1000,
   genres: 30 * 24 * 60 * 60 * 1000,

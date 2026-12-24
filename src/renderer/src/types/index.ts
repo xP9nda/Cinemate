@@ -466,6 +466,7 @@ export interface CollectionEntry {
 
 export interface AppSettings {
   apiKey: string | null
+  omdbKey: string | null   // for the scores of IMDb, Rotten Tomatoes and Metacritic
   country?: string   // two letters, for streaming services and age ratings; the computer's when unset
   username: string
   avatar: string | null
