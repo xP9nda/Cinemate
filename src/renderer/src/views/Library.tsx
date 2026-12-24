@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import { memo, useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Grid, List, Search, Trash2, Edit2, MoreHorizontal, BookOpen, Star, Filter, ArrowUpDown, RotateCcw, Undo2
@@ -185,7 +185,7 @@ export function Library() {
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [tab, search, mediaFilter, sort, sortDir, view])
 
-  // Stable callbacks so MediaCard's memo isn't broken every render
+  // Stable callbacks so the memo of MediaCard and ListRow isn't broken every render
   const askDelete = useCallback((entry: LibraryEntry) => setRemoving(entry), [])
   const handleDelete = async (entry: LibraryEntry) => {
     setRemoving(null)
@@ -325,11 +325,10 @@ export function Library() {
                   key={entry.id}
                   entry={entry}
                   ratingSystem={settings.ratingSystem}
-                  onNavigate={() => navigate(`/detail/${entry.mediaType}/${entry.tmdbId}`, { state: { backLabel: 'Library' } })}
-                  onEdit={() => setEditEntry(entry)}
-                  onDelete={() => setRemoving(entry)}
-                  onUndoRewatch={tab === 'rewatching' ? () => handleUndoRewatch(entry) : undefined}
-                  onUndrop={tab === 'dropped' ? () => handleUndrop(entry) : undefined}
+                  onEdit={handleEdit}
+                  onDelete={askDelete}
+                  onUndoRewatch={tab === 'rewatching' ? handleUndoRewatch : undefined}
+                  onUndrop={tab === 'dropped' ? handleUndrop : undefined}
                 />
               ))}
             </div>
@@ -367,20 +366,20 @@ export function Library() {
 interface ListRowProps {
   entry: LibraryEntry
   ratingSystem: RatingSystem
-  onNavigate: () => void
-  onEdit: () => void
-  onDelete: () => void
-  onUndoRewatch?: () => void
-  onUndrop?: () => void
+  onEdit: (entry: LibraryEntry) => void
+  onDelete: (entry: LibraryEntry) => void
+  onUndoRewatch?: (entry: LibraryEntry) => void
+  onUndrop?: (entry: LibraryEntry) => void
 }
 
-function ListRow({ entry, ratingSystem, onNavigate, onEdit, onDelete, onUndoRewatch, onUndrop }: ListRowProps) {
+const ListRow = memo(function ListRow({ entry, ratingSystem, onEdit, onDelete, onUndoRewatch, onUndrop }: ListRowProps) {
+  const navigate = useNavigate()
   const imgSrc = posterUrl(entry.posterPath, 'w92')
 
   return (
     <div
       className="flex items-center gap-3 p-3 rounded-lg bg-card border border-border/40 hover:border-border transition-colors cursor-pointer"
-      onClick={onNavigate}
+      onClick={() => navigate(`/detail/${entry.mediaType}/${entry.tmdbId}`, { state: { backLabel: 'Library' } })}
     >
       <div className="h-16 w-11 rounded overflow-hidden flex-shrink-0 bg-secondary">
         {imgSrc ? (
@@ -421,22 +420,22 @@ function ListRow({ entry, ratingSystem, onNavigate, onEdit, onDelete, onUndoRewa
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onEdit() }}>
+            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onEdit(entry) }}>
               <Edit2 className="h-3.5 w-3.5 mr-2" /> Edit
             </DropdownMenuItem>
             {onUndoRewatch && (
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onUndoRewatch() }}>
+              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onUndoRewatch(entry) }}>
                 <RotateCcw className="h-3.5 w-3.5 mr-2" /> Undo rewatch
               </DropdownMenuItem>
             )}
             {onUndrop && (
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onUndrop() }}>
+              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onUndrop(entry) }}>
                 <Undo2 className="h-3.5 w-3.5 mr-2" /> Undo drop
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={(e) => { e.stopPropagation(); onDelete() }}
+              onClick={(e) => { e.stopPropagation(); onDelete(entry) }}
               className="text-destructive focus:text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5 mr-2" /> Remove
@@ -446,4 +445,4 @@ function ListRow({ entry, ratingSystem, onNavigate, onEdit, onDelete, onUndoRewa
       </div>
     </div>
   )
-}
+})
