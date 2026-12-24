@@ -187,7 +187,7 @@ export async function computeEntryStats(entry: StatsSubject): Promise<EntryStats
 
 /**
  * Whether the user has actually seen a title: finished it, or is part-way
- * through it. A watchlist entry has never been started, and a dropped one is
+ * through it, also when it is on the watchlist for another time. A dropped one is
  * deliberately left out so an abandoned show doesn't count the same as one that
  * was watched.
  *
@@ -195,8 +195,9 @@ export async function computeEntryStats(entry: StatsSubject): Promise<EntryStats
  * used to count only `watched`, which hid every in-progress show: a library with
  * 5 finished and 35 in-progress anime reported 5.
  */
-export function isSeen(entry: Pick<LibraryEntry, 'status'>): boolean {
-  return entry.status === 'watched' || entry.status === 'in_progress'
+export function isSeen({ status, prevStatus }: Pick<LibraryEntry, 'status' | 'prevStatus'>): boolean {
+  const seen = status === 'watchlist' ? prevStatus : status
+  return seen === 'watched' || seen === 'in_progress'
 }
 
 /** Mid-rewatch: started again and not yet finished a second time. */

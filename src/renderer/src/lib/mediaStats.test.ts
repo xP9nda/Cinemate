@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import type { TMDbSeason, TMDbTV, WatchHistoryEntry } from '../types'
+import type { LibraryEntry, TMDbSeason, TMDbTV, WatchHistoryEntry } from '../types'
 import { buildLibEntry } from './mediaActions'
-import { playMinutes, showRuntime, watchedEpisodeCount, watchedOf } from './mediaStats'
+import { isSeen, playMinutes, showRuntime, watchedEpisodeCount, watchedOf } from './mediaStats'
 import { episodesSeen } from './plays'
 
 vi.mock('./db')
@@ -19,6 +19,11 @@ it("uses each episode's own runtime, and the average where TMDb has none", () =>
   const show = showRuntime(tv, [season(1, [40, 60, null])])
   expect(show).toMatchObject({ average: 50, minutes: 150, episodes: 3 })
   expect(watchedOf(watched('1:1', '1:3'), show)).toEqual({ minutes: 90, episodes: 2 })
+})
+
+it('counts a title as seen once it was started, also on the watchlist for another time', () => {
+  expect([{ status: 'watched' }, { status: 'in_progress' }, { status: 'watchlist', prevStatus: 'watched' }].every((e) => isSeen(e as LibraryEntry))).toBe(true)
+  expect([{ status: 'dropped' }, { status: 'watchlist' }, { status: 'watchlist', prevStatus: 'dropped' }].some((e) => isSeen(e as LibraryEntry))).toBe(false)
 })
 
 it('estimates from the show itself while its seasons are missing', () => {
