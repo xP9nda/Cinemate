@@ -63,8 +63,3 @@ export function suggestionsFrom(answers: Array<{ source: Source; items: TMDbSear
   }
   return [...found.values()].sort((a, b) => b.score - a.score)
 }
-
-/** Whether a TMDb result is in the library, where a show can be a TV show or anime. */
-export function inLibrary(library: Record<string, LibraryEntry>, { media_type, id }: TMDbSearchResult): boolean {
-  return media_type === 'movie' ? `movie:${id}` in library : `tv:${id}` in library || `anime:${id}` in library
-}

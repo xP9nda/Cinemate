@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import type { LibraryEntry, TMDbSearchResult } from '../types'
-import { inLibrary, sourcesFor, suggestionsFrom } from './forYou'
+import { sourcesFor, suggestionsFrom } from './forYou'
 import { buildLibEntry } from './mediaActions'
+import { entryOf } from './utils'
 
 vi.mock('./db')
 
@@ -43,6 +44,6 @@ it('ranks what several titles lead to first, then by rating and place, and says 
 
 it('finds a show in the library as a TV show and as anime, and never mistakes it for a film', () => {
   const library = { 'tv:1': film(1), 'anime:2': film(2) }
-  expect([1, 2, 3].map((id) => inLibrary(library, result(id, 500, 'tv')))).toEqual([true, true, false])
-  expect(inLibrary(library, result(1))).toBe(false)
+  expect([1, 2, 3].map((id) => entryOf(library, 'tv', id))).toEqual([library['tv:1'], library['anime:2'], undefined])
+  expect(entryOf(library, 'movie', 1)).toBeUndefined()
 })

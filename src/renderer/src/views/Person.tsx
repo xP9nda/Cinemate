@@ -4,7 +4,7 @@ import { ArrowLeft, Cake, Cross, MapPin, Eye, Search, Film, SearchX } from 'luci
 import { isSeen } from '../lib/mediaStats'
 import { useStore } from '../lib/store'
 import { getPerson } from '../lib/tmdb'
-import { cn, profileUrl, fmtDate, ageInYears } from '../lib/utils'
+import { cn, entryOf, profileUrl, fmtDate, ageInYears } from '../lib/utils'
 import {
   ACTING, buildPersonCredits, creditRoleLabel, creditToSearchResult, filterCredits,
   sortDepartments, type CreditMediaType, type CreditSort,
@@ -67,8 +67,10 @@ export function Person() {
   )
   const library = useStore(s => s.library)
   const seen = useMemo(
-    () => credits.filter((c) => (c.mediaType === 'movie' ? ['movie'] : ['tv', 'anime'])
-      .some((type) => library[`${type}:${c.id}`] && isSeen(library[`${type}:${c.id}`]))),
+    () => credits.filter((c) => {
+      const entry = entryOf(library, c.mediaType, c.id)
+      return entry && isSeen(entry)
+    }),
     [credits, library]
   )
   const shown = useMemo(

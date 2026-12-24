@@ -6,7 +6,7 @@ import { buildLibEntry, type MediaTarget } from './mediaActions'
 import { averageRuntime, estimateEntryStats, isRewatching, watchedEpisodeCount } from './mediaStats'
 import { latestEpisodePlays, latestPlayDate, playsOf } from './plays'
 import { getMovie, getSeason, getTV, isAnime, searchMoviesWithYear } from './tmdb'
-import { convertRating, dayFloor, dayKey, episodeLabel, localDT, parseDateMs, parseImportDate, releaseYear, uid } from './utils'
+import { convertRating, dayFloor, dayKey, entryOf, episodeLabel, localDT, parseDateMs, parseImportDate, releaseYear, uid } from './utils'
 
 type Library = Record<string, LibraryEntry>
 
@@ -63,7 +63,7 @@ export async function lookUpItem(item: RawImportItem, library: Library, findMovi
   }
 
   // Exports don't tell anime from other shows, so it can be here as either.
-  const existing = library[`tv:${tmdbId}`] ?? library[`anime:${tmdbId}`]
+  const existing = entryOf(library, 'tv', tmdbId)
   const wanted = new Set(Object.keys(item.episodes).map((key) => Number(key.split(':')[0])))
   let target: MediaTarget
   let episodeCount: number | null = null
@@ -264,7 +264,7 @@ export function mergeImport(
   }
 
   const libraryId = (mediaType: 'movie' | 'tv', tmdbId: number): string =>
-    mediaType === 'tv' && library[`anime:${tmdbId}`] ? `anime:${tmdbId}` : `${mediaType}:${tmdbId}`
+    entryOf(library, mediaType, tmdbId)?.id ?? `${mediaType}:${tmdbId}`
 
   // An imported list joins the manual list of the same name. A smart list only ever
   // holds what its rules say, so there the import makes a list of its own.

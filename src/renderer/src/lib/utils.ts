@@ -8,6 +8,13 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** The library entry of a TMDb title. A show can be in there as a TV show or as anime. */
+export function entryOf(library: Record<string, LibraryEntry>, type: string | undefined, tmdbId: number): LibraryEntry | undefined {
+  return type === 'tv' || type === 'anime'
+    ? library[`tv:${tmdbId}`] ?? library[`anime:${tmdbId}`]
+    : library[`movie:${tmdbId}`]
+}
+
 // Default page size per paginated view. 0 in settings means "show all".
 export const DEFAULT_PAGINATION: PaginationSettings = {
   library: 50,

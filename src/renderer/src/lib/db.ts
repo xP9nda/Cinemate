@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { entryOf } from './utils'
 import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, CollectionEntry } from '../types'
 
 // ─── In-memory store ─────────────────────────────────────────────────────────
@@ -483,7 +484,7 @@ function labelForCacheEntry(
   }
 
   const [, type, id] = path.match(/^\/(movie|tv)\/(\d+)\/recommendations$/) ?? []
-  if (id) return { label: 'Recommendations', sublabel: (_library[`${type}:${id}`] ?? _library[`anime:${id}`])?.title }
+  if (id) return { label: 'Recommendations', sublabel: entryOf(_library, type, Number(id))?.title }
 
   const season = path.match(/^\/tv\/(\d+)\/season\/(\d+)$/)
   if (season) return { label: showNames.get(season[1]) ?? `Show ${season[1]}`, sublabel: `Season ${season[2]}` }

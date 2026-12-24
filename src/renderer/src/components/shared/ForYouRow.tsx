@@ -1,9 +1,9 @@
 import { startTransition, useEffect, useState } from 'react'
 import { ThumbsUp } from 'lucide-react'
-import { inLibrary, sourcesFor, suggestionsFrom, type Suggestion } from '../../lib/forYou'
+import { sourcesFor, suggestionsFrom, type Suggestion } from '../../lib/forYou'
 import { useStore } from '../../lib/store'
 import { getRecommendations, requestsDone } from '../../lib/tmdb'
-import { dayKey } from '../../lib/utils'
+import { dayKey, entryOf } from '../../lib/utils'
 import { MediaCard, MediaCardSkeleton } from './MediaCard'
 import { ScrollableRow } from './ScrollableRow'
 
@@ -32,7 +32,7 @@ export function ForYouRow() {
   }, [sources])
 
   // Checked on every change of the library, so a title leaves the row when it is added.
-  const shown = suggestions?.filter((s) => !inLibrary(library, s.item)).slice(0, 20)
+  const shown = suggestions?.filter(({ item }) => !entryOf(library, item.media_type, item.id)).slice(0, 20)
   if (sources.length === 0 || shown?.length === 0) return null
 
   return (

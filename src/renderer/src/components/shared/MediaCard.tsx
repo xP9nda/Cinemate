@@ -1,7 +1,7 @@
 import { useState, useRef, memo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Eye, Bookmark, Star, Edit2, Trash2, MoreHorizontal, Archive, Play, X, RotateCcw, Undo2, Repeat2, MessageSquare, type LucideIcon } from 'lucide-react'
-import { cn, posterUrl, releaseYear, fmtRating, fmtDate, statusLabel } from '../../lib/utils'
+import { cn, entryOf, posterUrl, releaseYear, fmtRating, fmtDate, statusLabel } from '../../lib/utils'
 import { isAnime } from '../../lib/tmdb'
 import { useStore } from '../../lib/store'
 import type { MediaTarget } from '../../lib/mediaActions'
@@ -58,10 +58,12 @@ export const MediaCard = memo(function MediaCard({
 }: MediaCardProps) {
   const navigate = useNavigate()
 
-  // Derive stable IDs from props before any hooks so selectors can reference them
-  const mediaType = entryProp ? entryProp.mediaType : detectType(item!)
   const id = entryProp ? entryProp.tmdbId : item!.id
-  const libId = entryProp ? entryProp.id : `${mediaType}:${id}`
+  // Targeted selectors - each card only re-renders when its own slice of state changes
+  const entry = useStore(s => entryProp ? s.library[entryProp.id] : entryOf(s.library, item!.media_type, id))
+  // A show in the library stays what it was added as, whatever TMDb's data says.
+  const mediaType = (entryProp ?? entry)?.mediaType ?? detectType(item!)
+  const libId = entryProp?.id ?? `${mediaType}:${id}`
   const title = entryProp ? entryProp.title : (item?.title || item?.name || 'Untitled')
   const year = entryProp
     ? (entryProp.releaseYear ? String(entryProp.releaseYear) : undefined)
@@ -72,8 +74,6 @@ export const MediaCard = memo(function MediaCard({
   const backdropPath = entryProp ? entryProp.backdropPath : item?.backdrop_path
   const posterPath = entryProp ? entryProp.posterPath : (item?.poster_path ?? null)
 
-  // Targeted selectors - each card only re-renders when its own slice of state changes
-  const entry = useStore(s => s.library[libId])
   const ratingSystem = useStore(s => s.settings.ratingSystem)
   const inCollection = useStore(s => s.collectionMediaIds.has(libId))
   const reconcileMovieLog = useStore(s => s.reconcileMovieLog)

@@ -11,7 +11,7 @@ import { LoadMore } from '../components/shared/LoadMore'
 import { EmptyState } from '../components/shared/EmptyState'
 import { TabButtons } from '../components/shared/TabButtons'
 import { Skeleton } from '../components/ui/skeleton'
-import { cn, countryOf } from '../lib/utils'
+import { cn, countryOf, entryOf } from '../lib/utils'
 import type { TMDbGenre, TMDbSearchResult } from '../types'
 
 const CARD_WIDTH = 150
@@ -32,8 +32,7 @@ type Found = TMDbSearchResult & { mine: boolean }
 async function discover(type: 'movie' | 'tv', filters: DiscoverFilters, country: string, page: number): ReturnType<FetchPage<Found>> {
   const data = await (type === 'movie' ? discoverMovies : discoverTV)(discoverParams(type, filters, country), page)
   const { library } = useStore.getState()
-  const ids = type === 'movie' ? ['movie'] : ['tv', 'anime']
-  return { ...data, results: data.results.map((r) => ({ ...r, media_type: type, mine: ids.some((t) => `${t}:${r.id}` in library) })) }
+  return { ...data, results: data.results.map((r) => ({ ...r, media_type: type, mine: !!entryOf(library, type, r.id) })) }
 }
 
 export function Discover() {
