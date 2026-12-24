@@ -33,6 +33,7 @@ export function PosterGrid<T>({ items, children, cardWidth, gap = 12, stretch }:
     const grid = gridRef.current!
     const scroller = scrollerRef.current = scrollerOf(grid)
     if (!scroller) return
+    virtualizer.scrollOffset = scroller.scrollTop   // it starts at 0, and would take the page along
     const measure = (): void => {
       const columns = Math.max(1, Math.floor((grid.clientWidth + gap) / (cardWidth + gap)))
       const top = Math.round(grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop)
