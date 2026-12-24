@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { TrendingUp, Clock, Tv, Bookmark, ArrowRight, Star } from 'lucide-react'
 import { getTrending } from '../lib/tmdb'
 import { useStore } from '../lib/store'
-import { cn, posterUrl, fmtDate, fmtRating, effectiveRating } from '../lib/utils'
-import { entryLastWatchedAt, isSeen, watchedEpisodeCount } from '../lib/mediaStats'
+import { cn, posterUrl, fmtDate, fmtRating, effectiveRating, timePattern } from '../lib/utils'
+import { entryLastWatchedAt, isSeen } from '../lib/mediaStats'
+import { episodesSeen } from '../lib/plays'
 import { MediaCard, MediaCardSkeleton } from '../components/shared/MediaCard'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { ContinueWatchingCard } from '../components/shared/ContinueWatchingCard'
@@ -17,20 +18,16 @@ export function Home() {
   const library = useStore(s => s.library)
   const watchHistory = useStore(s => s.watchHistory)
   const settings = useStore(s => s.settings)
-  const getLibraryByStatus = useStore(s => s.getLibraryByStatus)
   const reconcileAiredSinceWatched = useStore(s => s.reconcileAiredSinceWatched)
   const [trending, setTrending] = useState<TMDbSearchResult[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [trendingTry, setTrendingTry] = useState(0)
 
-  const recentLog = watchHistory
-    .slice()
-    .sort((a, b) => b.watchedAt - a.watchedAt)
-    .slice(0, 8)
+  const recentLog = watchHistory.slice(0, 8)   // newest first
 
-  const inProgress = getLibraryByStatus('in_progress')
   const continueWatching = useMemo(() => {
-    const shows = inProgress.filter((e) => e.mediaType === 'tv' || e.mediaType === 'anime')
+    const shows = Object.values(library).filter((e) => e.status === 'in_progress' && e.mediaType !== 'movie')
     // Precompute last-watched once per show (it scans tvProgress) rather than on
     // every comparison, then order most-recently-watched first so logging an
     // episode floats its show to the front.
@@ -38,8 +35,11 @@ export function Home() {
     return shows
       .sort((a, b) => lastWatched.get(b.id)! - lastWatched.get(a.id)!)
       .slice(0, 50)
-  }, [inProgress])
-  const watchlist = getLibraryByStatus('watchlist').slice(0, 10)
+  }, [library])
+  const watchlist = useMemo(
+    () => Object.values(library).filter((e) => e.status === 'watchlist').slice(0, 10),
+    [library]
+  )
 
   // Continue Watching lives here, so re-check on mount whether any caught-up show
   // has had a new episode air and should return to in_progress (debounced in store).
@@ -47,23 +47,21 @@ export function Home() {
 
   useEffect(() => {
     if (!settings.apiKey) { setLoading(false); return }
-    setLoading(true)
+    setLoading(true); setError(null)
     getTrending('all', 'week')
-      .then((r) => setTrending(r.results.slice(0, 20)))
+      .then((r) => setTrending(r.results.filter((item) => item.media_type !== 'person').slice(0, 20)))
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
-  }, [settings.apiKey])
+  }, [settings.apiKey, trendingTry])
 
   // Counts of what the user has actually seen, so a show they're part-way
   // through counts - matching the Stats page rather than only tallying titles
   // marked fully watched.
-  const libEntries = Object.values(library)
-  const stats = {
-    movies: libEntries.filter((e) => e.mediaType === 'movie' && isSeen(e)).length,
-    shows: libEntries.filter((e) => e.mediaType === 'tv' && isSeen(e)).length,
-    anime: libEntries.filter((e) => e.mediaType === 'anime' && isSeen(e)).length,
-    episodes: libEntries.reduce((acc, e) => acc + watchedEpisodeCount(e), 0)
-  }
+  const stats = useMemo(() => {
+    const seen = { movie: 0, tv: 0, anime: 0, episodes: episodesSeen(watchHistory) }
+    for (const e of Object.values(library)) if (isSeen(e)) seen[e.mediaType]++
+    return seen
+  }, [library, watchHistory])
 
   return (
     <ScrollArea className="h-full">
@@ -79,9 +77,9 @@ export function Home() {
         </div>
 
         {/* Quick stats */}
-        <div className="grid grid-cols-4 gap-3">
-          <StatCard icon={<TrendingUp className="h-4 w-4" />} label="Movies" value={stats.movies} color="text-primary" />
-          <StatCard icon={<Tv className="h-4 w-4" />} label="TV Shows" value={stats.shows} color="text-teal" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatCard icon={<TrendingUp className="h-4 w-4" />} label="Movies" value={stats.movie} color="text-primary" />
+          <StatCard icon={<Tv className="h-4 w-4" />} label="TV Shows" value={stats.tv} color="text-teal" />
           <StatCard icon={<Tv className="h-4 w-4" />} label="Anime" value={stats.anime} color="text-warning" />
           <StatCard icon={<Clock className="h-4 w-4" />} label="Episodes" value={stats.episodes} color="text-info" />
         </div>
@@ -104,13 +102,20 @@ export function Home() {
             icon={<TrendingUp className="h-4 w-4" />}
             onMore={() => navigate('/discover')}
           >
-            <ScrollableRow>
-              {loading
-                ? Array.from({ length: 8 }, (_, i) => <MediaCardSkeleton key={i} />)
-                : trending.map((item) => (
-                    <MediaCard key={item.id} item={item} backLabel="Home" width={160} />
-                  ))}
-            </ScrollableRow>
+            {error ? (
+              <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                {error}
+                <Button size="sm" variant="outline" onClick={() => setTrendingTry((n) => n + 1)}>Try Again</Button>
+              </div>
+            ) : (
+              <ScrollableRow>
+                {loading
+                  ? Array.from({ length: 8 }, (_, i) => <MediaCardSkeleton key={i} width={160} />)
+                  : trending.map((item) => (
+                      <MediaCard key={`${item.media_type}:${item.id}`} item={item} backLabel="Home" width={160} />
+                    ))}
+              </ScrollableRow>
+            )}
           </Section>
         )}
 
@@ -171,13 +176,13 @@ export function Home() {
                         <p className="text-xs text-muted-foreground italic mt-0.5 line-clamp-1">"{h.note}"</p>
                       )}
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {fmtDate(h.watchedAtDT, 'EEE, MMM d')} at {fmtDate(h.watchedAtDT, settings.timeFormat === '24h' ? 'HH:mm' : 'h:mm a')}
+                        {fmtDate(h.watchedAtDT, 'EEE, MMM d')} at {fmtDate(h.watchedAtDT, timePattern(settings.timeFormat))}
                       </p>
                     </div>
                     {displayRating != null && (
                       <span className="flex items-center gap-0.5 text-xs text-warning flex-shrink-0 mt-0.5">
                         <Star className="h-3 w-3 fill-warning" />
-                        {fmtRating(displayRating, settings.ratingSystem as '10star' | '5star')}
+                        {fmtRating(displayRating, settings.ratingSystem)}
                       </span>
                     )}
                   </button>

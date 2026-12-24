@@ -1,29 +1,32 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Film, Tv, Layers, Star } from 'lucide-react'
-import { useVirtualizer } from '@tanstack/react-virtual'
 import { getMovieGenres, getTVGenres, discoverMovies, discoverTV } from '../lib/tmdb'
 import { useStore } from '../lib/store'
+import { usePages, type FetchPage } from '../lib/usePages'
 import { MediaCard, MediaCardSkeleton } from '../components/shared/MediaCard'
-import { Button } from '../components/ui/button'
+import { PosterGrid } from '../components/shared/PosterGrid'
+import { LoadMore } from '../components/shared/LoadMore'
 import { EmptyState } from '../components/shared/EmptyState'
 import { Skeleton } from '../components/ui/skeleton'
+import { cn } from '../lib/utils'
 import type { TMDbGenre, TMDbSearchResult } from '../types'
 
 const currentDecade = Math.floor(new Date().getFullYear() / 10) * 10
 const DECADES = Array.from(
-  { length: Math.floor((currentDecade - 1920) / 10) + 2 },
+  { length: (currentDecade - 1920) / 10 + 1 },
   (_, i) => currentDecade - i * 10
 ).concat([-1]) // -1 = pre-1920
+
 const SORT_OPTIONS = [
-  { value: 'popularity.desc', label: 'Most Popular' },
-  { value: 'vote_average.desc', label: 'Highest Rated' },
-  { value: 'release_date.desc', label: 'Newest' }
-]
+  { value: 'popularity', label: 'Most Popular' },
+  { value: 'vote_average', label: 'Highest Rated' },
+  { value: 'newest', label: 'Newest' }
+] as const
 
-const GAP = 12
-const CARD_WIDTH = 150
-
+type SortBy = typeof SORT_OPTIONS[number]['value']
 type MediaFilter = 'all' | 'movie' | 'tv' | 'anime'
+
+const CARD_WIDTH = 150
 
 const MEDIA_TABS: { value: MediaFilter; label: string; icon: React.ReactNode }[] = [
   { value: 'all', label: 'All', icon: <Layers className="h-3.5 w-3.5" /> },
@@ -32,124 +35,71 @@ const MEDIA_TABS: { value: MediaFilter; label: string; icon: React.ReactNode }[]
   { value: 'anime', label: 'Anime', icon: <Star className="h-3.5 w-3.5" /> }
 ]
 
+/** One page of films or shows, each marked as what it is: only mixed results come with that. */
+async function discover(type: 'movie' | 'tv', filters: {
+  sortBy: SortBy; decade: number | null; genre?: number | null; country?: string
+}, page: number): ReturnType<FetchPage<TMDbSearchResult>> {
+  const { sortBy, decade, genre, country } = filters
+  const date = type === 'movie' ? 'primary_release_date' : 'first_air_date'
+  const params: Record<string, string | number> = {
+    sort_by: `${sortBy === 'newest' ? date : sortBy}.desc`,
+    'vote_count.gte': sortBy === 'vote_average' ? 500 : 50,
+  }
+  if (genre) params.with_genres = genre
+  if (country) params.with_origin_country = country
+  if (decade === -1) {
+    params[`${date}.lte`] = '1919-12-31'
+  } else if (decade) {
+    params[`${date}.gte`] = `${decade}-01-01`
+    params[`${date}.lte`] = `${decade + 9}-12-31`
+  }
+  const data = await (type === 'movie' ? discoverMovies : discoverTV)(params, page)
+  return { ...data, results: data.results.map((r) => ({ ...r, media_type: type })) }
+}
+
 export function Discover() {
-  const settings = useStore(s => s.settings)
+  const apiKey = useStore(s => s.settings.apiKey)
   const [mediaType, setMediaType] = useState<MediaFilter>('all')
-  const [genres, setGenres] = useState<TMDbGenre[]>([])
+  const [genres, setGenres] = useState<TMDbGenre[] | null>(null)
   const [selectedGenre, setSelectedGenre] = useState<number | null>(null)
   const [selectedDecade, setSelectedDecade] = useState<number | null>(null)
-  const [sortBy, setSortBy] = useState('popularity.desc')
-  const [results, setResults] = useState<TMDbSearchResult[]>([])
-  const [loading, setLoading] = useState(false)
-  const [page, setPage] = useState(1)
-  const [totalPages, setTotalPages] = useState(0)
-  const [genresLoading, setGenresLoading] = useState(false)
-
-  // Virtual grid state
+  const [sortBy, setSortBy] = useState<SortBy>('popularity')
   const scrollRef = useRef<HTMLDivElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const [colCount, setColCount] = useState(5)
-
-  // Compute column count from container width
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width
-      setColCount(Math.max(1, Math.floor((w + GAP) / (CARD_WIDTH + GAP))))
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  const rowCount = Math.ceil(results.length / colCount)
-
-  const rowVirtualizer = useVirtualizer({
-    count: rowCount,
-    getScrollElement: () => scrollRef.current,
-    // Card is just the poster (aspect 2/3) - title/year/rating are overlaid in the
-    // gradient, not a separate info bar. Real heights come from measureElement on mount;
-    // gap between rows is handled by the virtualizer's `gap`.
-    estimateSize: () => Math.round(CARD_WIDTH * 1.5),
-    gap: GAP,
-    overscan: 3,
-  })
-
-  // Invalidate height cache when column count changes (items reflow into different rows)
-  useEffect(() => {
-    rowVirtualizer.measure()
-  }, [colCount])
 
   const showGenres = mediaType === 'movie' || mediaType === 'tv'
 
   useEffect(() => {
-    setSelectedGenre(null)
-    if (!settings.apiKey || !showGenres) { setGenres([]); return }
-    setGenresLoading(true)
-    const fn = mediaType === 'movie' ? getMovieGenres() : getTVGenres()
-    fn.then((d) => setGenres(d.genres)).catch(console.error).finally(() => setGenresLoading(false))
-  }, [mediaType, settings.apiKey])
+    setGenres(null)
+    if (!apiKey || !showGenres) return
+    let cancelled = false
+    const request = mediaType === 'movie' ? getMovieGenres() : getTVGenres()
+    request.then((d) => d.genres, () => []).then((g) => { if (!cancelled) setGenres(g) })
+    return () => { cancelled = true }
+  }, [mediaType, showGenres, apiKey])
 
-  const buildParams = useCallback((type: 'movie' | 'tv', extra: Record<string, string | number> = {}) => {
-    const params: Record<string, string | number> = {
-      sort_by: sortBy,
-      'vote_count.gte': sortBy === 'vote_average.desc' ? 500 : 50,
-      ...extra
-    }
-    if (selectedGenre && showGenres) params.with_genres = selectedGenre
-    const datePrefix = type === 'movie' ? 'primary_release_date' : 'first_air_date'
-    if (selectedDecade === -1) {
-      params[`${datePrefix}.lte`] = '1919-12-31'
-    } else if (selectedDecade) {
-      params[`${datePrefix}.gte`] = `${selectedDecade}-01-01`
-      params[`${datePrefix}.lte`] = `${selectedDecade + 9}-12-31`
-    }
-    return params
-  }, [sortBy, selectedGenre, selectedDecade, showGenres])
-
-  const doDiscover = useCallback(async (p: number) => {
-    if (!settings.apiKey) return
-    setLoading(true)
-    try {
-      if (mediaType === 'all') {
-        const [movieData, tvData] = await Promise.all([
-          discoverMovies(buildParams('movie'), p),
-          discoverTV(buildParams('tv'), p)
-        ])
-        const merged = [
-          ...movieData.results.map((r) => ({ ...r, media_type: 'movie' as const })),
-          ...tvData.results.map((r) => ({ ...r, media_type: 'tv' as const }))
-        ].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
-        setResults(p === 1 ? merged : (prev) => [...prev, ...merged])
-        setTotalPages(Math.min(movieData.total_pages, tvData.total_pages))
-      } else if (mediaType === 'anime') {
-        const data = await discoverTV(buildParams('tv', { with_genres: 16, with_origin_country: 'JP' }), p)
-        setResults(p === 1 ? data.results : (prev) => [...prev, ...data.results])
-        setTotalPages(data.total_pages)
-      } else {
-        const data = await (mediaType === 'movie' ? discoverMovies(buildParams('movie'), p) : discoverTV(buildParams('tv'), p))
-        setResults(p === 1 ? data.results : (prev) => [...prev, ...data.results])
-        setTotalPages(data.total_pages)
+  const fetchPage = useMemo<FetchPage<TMDbSearchResult> | null>(() => {
+    if (!apiKey) return null
+    const filters = { sortBy, decade: selectedDecade }
+    if (mediaType === 'anime') return (page) => discover('tv', { ...filters, genre: 16, country: 'JP' }, page)
+    if (mediaType !== 'all') return (page) => discover(mediaType, { ...filters, genre: selectedGenre }, page)
+    const rank = (r: TMDbSearchResult): string | number =>
+      (sortBy === 'newest' ? r.release_date || r.first_air_date : r[sortBy]) || 0
+    return async (page) => {
+      const [movies, shows] = await Promise.all([discover('movie', filters, page), discover('tv', filters, page)])
+      return {
+        results: [...movies.results, ...shows.results].sort((a, b) => rank(a) < rank(b) ? 1 : rank(a) > rank(b) ? -1 : 0),
+        total_pages: Math.max(movies.total_pages, shows.total_pages),
       }
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setLoading(false)
     }
-  }, [mediaType, buildParams, settings.apiKey])
+  }, [apiKey, mediaType, selectedGenre, selectedDecade, sortBy])
 
-  useEffect(() => {
-    setPage(1)
-    setResults([])
-    if (scrollRef.current) scrollRef.current.scrollTop = 0
-    doDiscover(1)
-  }, [mediaType, selectedGenre, selectedDecade, sortBy])
+  const pages = usePages(fetchPage)
+  useEffect(() => { scrollRef.current?.scrollTo(0, 0) }, [fetchPage])
 
-  const handleLoadMore = () => {
-    const next = page + 1
-    setPage(next)
-    doDiscover(next)
-  }
+  const pill = (active: boolean) => cn(
+    'px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer',
+    active ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground hover:text-foreground'
+  )
 
   return (
     <div className="flex flex-col h-full">
@@ -160,7 +110,8 @@ export function Discover() {
           {MEDIA_TABS.map((tab) => (
             <button
               key={tab.value}
-              onClick={() => setMediaType(tab.value)}
+              onClick={() => { setMediaType(tab.value); setSelectedGenre(null) }}
+              aria-pressed={mediaType === tab.value}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-colors cursor-pointer ${mediaType === tab.value ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:bg-secondary'}`}
             >
               {tab.icon} {tab.label}
@@ -175,7 +126,8 @@ export function Discover() {
             <button
               key={opt.value}
               onClick={() => setSortBy(opt.value)}
-              className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${sortBy === opt.value ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground hover:text-foreground'}`}
+              aria-pressed={sortBy === opt.value}
+              className={cn(pill(sortBy === opt.value), 'rounded-md')}
             >
               {opt.label}
             </button>
@@ -184,44 +136,38 @@ export function Discover() {
 
         {/* Genres */}
         {showGenres && (
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-muted-foreground font-medium">Genre:</span>
-              <button
-                onClick={() => setSelectedGenre(null)}
-                className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer ${selectedGenre === null ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground hover:text-foreground'}`}
-              >
-                All
-              </button>
-              {genresLoading
-                ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-6 w-16 rounded-full" />)
-                : genres.map((g) => (
-                    <button
-                      key={g.id}
-                      onClick={() => setSelectedGenre(selectedGenre === g.id ? null : g.id)}
-                      className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer ${selectedGenre === g.id ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground hover:text-foreground'}`}
-                    >
-                      {g.name}
-                    </button>
-                  ))}
-            </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-muted-foreground font-medium">Genre:</span>
+            <button onClick={() => setSelectedGenre(null)} aria-pressed={selectedGenre === null} className={pill(selectedGenre === null)}>
+              All
+            </button>
+            {!genres
+              ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-6 w-16 rounded-full" />)
+              : genres.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setSelectedGenre(selectedGenre === g.id ? null : g.id)}
+                    aria-pressed={selectedGenre === g.id}
+                    className={pill(selectedGenre === g.id)}
+                  >
+                    {g.name}
+                  </button>
+                ))}
           </div>
         )}
 
         {/* Decades */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs text-muted-foreground font-medium">Decade:</span>
-          <button
-            onClick={() => setSelectedDecade(null)}
-            className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer ${selectedDecade === null ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground hover:text-foreground'}`}
-          >
+          <button onClick={() => setSelectedDecade(null)} aria-pressed={selectedDecade === null} className={pill(selectedDecade === null)}>
             All
           </button>
           {DECADES.map((d) => (
             <button
               key={d}
               onClick={() => setSelectedDecade(selectedDecade === d ? null : d)}
-              className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer ${selectedDecade === d ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground hover:text-foreground'}`}
+              aria-pressed={selectedDecade === d}
+              className={pill(selectedDecade === d)}
             >
               {d === -1 ? 'Earlier' : `${d}s`}
             </button>
@@ -229,73 +175,25 @@ export function Discover() {
         </div>
       </div>
 
-      {/* Scrollable grid area - plain div so virtualizer can use it as scroll element */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden">
-        <div ref={containerRef} className="p-4">
-          {!settings.apiKey ? (
+        <div className="p-4">
+          {!apiKey ? (
             <EmptyState icon={Film} title="No API key" description="Configure your TMDb API key in Settings to use Discover." />
-          ) : loading && results.length === 0 ? (
+          ) : pages.items.length > 0 ? (
+            <>
+              <PosterGrid items={pages.items} cardWidth={CARD_WIDTH}>
+                {(item) => <MediaCard key={`${item.media_type}:${item.id}`} item={item} backLabel="Discover" width={CARD_WIDTH} />}
+              </PosterGrid>
+              <LoadMore pages={pages} />
+            </>
+          ) : pages.error ? (
+            <EmptyState icon={Film} title="Something went wrong" description={pages.error} action={<LoadMore pages={pages} />} />
+          ) : pages.page === 0 ? (
             <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, ${CARD_WIDTH}px)` }}>
-              {Array.from({ length: 16 }, (_, i) => <MediaCardSkeleton key={i} />)}
+              {Array.from({ length: 16 }, (_, i) => <MediaCardSkeleton key={i} width={CARD_WIDTH} />)}
             </div>
-          ) : results.length === 0 ? (
-            <EmptyState icon={Film} title="No results" description="Try adjusting your filters." />
           ) : (
-            <div className="space-y-4">
-              {/* Virtual grid: only visible rows are in the DOM */}
-              <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
-                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const startIdx = virtualRow.index * colCount
-                  const rowItems = results.slice(startIdx, startIdx + colCount)
-                  return (
-                    <div
-                      key={virtualRow.key}
-                      data-index={virtualRow.index}
-                      ref={rowVirtualizer.measureElement}
-                      style={{
-                        position: 'absolute',
-                        top: virtualRow.start,
-                        left: 0,
-                        right: 0,
-                        display: 'grid',
-                        gridTemplateColumns: `repeat(${colCount}, ${CARD_WIDTH}px)`,
-                        gap: GAP,
-                      }}
-                    >
-                      {rowItems.map((item) => {
-                        const tmdbType = mediaType === 'all'
-                          ? (item.media_type as 'movie' | 'tv' | undefined) ?? 'movie'
-                          : mediaType === 'anime' ? 'tv' : mediaType
-                        const appType = mediaType === 'anime' ? 'anime' : tmdbType
-                        return (
-                          <MediaCard
-                            key={`${appType}:${item.id}`}
-                            item={{ ...item, media_type: tmdbType }}
-                            mediaType={appType}
-                            backLabel="Discover"
-                            width={CARD_WIDTH}
-                          />
-                        )
-                      })}
-                    </div>
-                  )
-                })}
-              </div>
-
-              {page < totalPages && !loading && (
-                <div className="flex justify-center">
-                  <Button variant="outline" onClick={handleLoadMore}>Load More</Button>
-                </div>
-              )}
-              {loading && (
-                <div
-                  className="grid"
-                  style={{ gridTemplateColumns: `repeat(${colCount}, ${CARD_WIDTH}px)`, gap: GAP }}
-                >
-                  {Array.from({ length: 8 }, (_, i) => <MediaCardSkeleton key={i} />)}
-                </div>
-              )}
-            </div>
+            <EmptyState icon={Film} title="No results" description="Try adjusting your filters." />
           )}
         </div>
       </div>

@@ -15,12 +15,8 @@ import { Skeleton } from '../components/ui/skeleton'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { EmptyState } from '../components/shared/EmptyState'
 import { MediaCard } from '../components/shared/MediaCard'
+import { PosterGrid } from '../components/shared/PosterGrid'
 import type { TMDbPersonDetails } from '../types'
-
-// Filmography grows in chunks rather than mounting every credit at once - a
-// prolific crew member can carry 500+, and each card is a live store subscriber
-// with its own menus.
-const CREDITS_PAGE = 60
 
 const SORT_LABELS: Record<CreditSort, string> = {
   newest: 'Newest first',
@@ -38,7 +34,8 @@ export function Person() {
   const backLabel = rawBack ? `Back to ${rawBack}` : 'Back'
 
   const [person, setPerson] = useState<TMDbPersonDetails | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [expanded, setExpanded] = useState(false)
 
   // Filmography controls
@@ -46,19 +43,17 @@ export function Person() {
   const [department, setDepartment] = useState<string | 'all'>('all')
   const [mediaType, setMediaType] = useState<CreditMediaType | 'all'>('all')
   const [sort, setSort] = useState<CreditSort>('newest')
-  const [visible, setVisible] = useState(CREDITS_PAGE)
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
+    setPerson(null); setError(null)
     setExpanded(false)
     setSearch(''); setDepartment('all'); setMediaType('all'); setSort('newest')
     getPerson(Number(id))
       .then((data) => { if (!cancelled) setPerson(data) })
-      .catch((err) => { if (!cancelled) console.error(err) })
-      .finally(() => { if (!cancelled) setLoading(false) })
+      .catch((e) => { if (!cancelled) setError(e.message) })
     return () => { cancelled = true }
-  }, [id])
+  }, [id, attempt])
 
   const credits = useMemo(() => buildPersonCredits(person), [person])
   const departments = useMemo(
@@ -70,19 +65,17 @@ export function Person() {
     [credits, search, department, mediaType, sort]
   )
 
-  // Any control change starts the list over from the top.
-  useEffect(() => { setVisible(CREDITS_PAGE) }, [search, department, mediaType, sort])
-
-  if (loading) return <PersonSkeleton />
-
-  if (!person) return (
+  if (error) return (
     <div className="flex flex-col items-center justify-center h-full gap-4">
-      <p className="text-muted-foreground">Person not found</p>
-      <Button onClick={() => navigate(-1)} variant="outline">
-        <ArrowLeft className="h-4 w-4 mr-2" /> Go Back
-      </Button>
+      <p className="text-muted-foreground">{error}</p>
+      <div className="flex gap-2">
+        <Button onClick={() => navigate(-1)} variant="outline"><ArrowLeft className="h-4 w-4 mr-2" /> Go Back</Button>
+        <Button onClick={() => setAttempt((n) => n + 1)}>Try Again</Button>
+      </div>
     </div>
   )
+
+  if (!person) return <PersonSkeleton />
 
   const bio = person.biography ?? ''
   const bioShort = bio.length > 400
@@ -185,7 +178,6 @@ export function Person() {
                     href={link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={(e) => { e.preventDefault(); window.open(link.href, '_blank', 'noopener,noreferrer') }}
                     className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
                   >
                     <ExternalLink className="h-3 w-3" />
@@ -203,6 +195,7 @@ export function Person() {
                 {bioShort && (
                   <button
                     onClick={() => setExpanded(!expanded)}
+                    aria-expanded={expanded}
                     className="text-xs text-primary mt-1 hover:underline cursor-pointer"
                   >
                     {expanded ? 'Show less' : 'Read more'}
@@ -263,6 +256,7 @@ export function Person() {
                     <button
                       key={dep}
                       onClick={() => setDepartment(dep)}
+                      aria-pressed={department === dep}
                       className={cn(
                         'px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap border',
                         department === dep
@@ -294,35 +288,16 @@ export function Person() {
                 }
               />
             ) : (
-              <>
-                <div
-                  className="grid gap-3"
-                  style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}
-                >
-                  {shown.slice(0, visible).map((credit) => (
-                    // No explicit mediaType: the credit carries genre_ids and
-                    // origin_country, so MediaCard's own detection still sorts
-                    // Japanese animation into 'anime' like every other grid.
-                    <MediaCard
-                      key={credit.key}
-                      item={creditToSearchResult(credit)}
-                      backLabel={person.name}
-                      subtitle={creditRoleLabel(credit)}
-                    />
-                  ))}
-                </div>
-                {shown.length > visible && (
-                  <div className="flex justify-center pt-5">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setVisible((v) => v + CREDITS_PAGE)}
-                    >
-                      Load More ({shown.length - visible} left)
-                    </Button>
-                  </div>
+              <PosterGrid items={shown} cardWidth={120} stretch>
+                {(credit) => (
+                  <MediaCard
+                    key={credit.key}
+                    item={creditToSearchResult(credit)}
+                    backLabel={person.name}
+                    subtitle={creditRoleLabel(credit)}
+                  />
                 )}
-              </>
+              </PosterGrid>
             )}
           </section>
         )}
