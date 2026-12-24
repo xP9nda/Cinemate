@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import {
@@ -10,12 +10,8 @@ import { Textarea } from '../ui/textarea'
 import { RatingInput } from './RatingInput'
 import { DateTimePicker } from '../ui/date-time-picker'
 import { useStore } from '../../lib/store'
+import { localDT, parseDateMs } from '../../lib/utils'
 import type { LibraryEntry } from '../../types'
-
-function toLocalDTString(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
 
 interface MediaEditSheetProps {
   open: boolean
@@ -26,16 +22,13 @@ interface MediaEditSheetProps {
 export function MediaEditSheet({ open, onClose, entry }: MediaEditSheetProps) {
   const settings = useStore(s => s.settings)
   const setLibraryEntry = useStore(s => s.setLibraryEntry)
-  const [rating, setRating] = useState<number | null>(entry.userRating)
-  const [review, setReview] = useState(entry.review)
-  const [watchedDate, setWatchedDate] = useState<Date | null>(entry.watchedDate ? new Date(entry.watchedDate) : null)
+  const setOverallRating = useStore(s => s.setOverallRating)
+  const setReview = useStore(s => s.setReview)
+  const [rating, setRating] = useState(entry.userRating)
+  const [note, setNote] = useState(entry.review)
+  // Null until the user picks one, so saving a note doesn't date an undated title today.
+  const [pickedDate, setPickedDate] = useState<Date | null>(null)
   const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    setRating(entry.userRating)
-    setReview(entry.review)
-    setWatchedDate(entry.watchedDate ? new Date(entry.watchedDate) : null)
-  }, [entry])
 
   // Status and media type are intentionally not editable here: those transitions
   // run through MediaActions on the detail page so tvProgress, watch history and
@@ -43,21 +36,11 @@ export function MediaEditSheet({ open, onClose, entry }: MediaEditSheetProps) {
   const handleSave = async () => {
     setSaving(true)
     try {
-      // Stamp userRatingAt only when the rating actually changes, so editing the
-      // note/date doesn't move the rating's date on the Stats chart; preserve the
-      // existing stamp otherwise. Matches the rating actions' write-time stamping.
-      const ratingChanged = (entry.userRating ?? null) !== (rating ?? null)
-      await setLibraryEntry({
-        ...entry,
-        userRating: rating,
-        userRatingAt: ratingChanged
-          ? (rating != null ? Date.now() : null)
-          : (entry.userRatingAt ?? null),
-        review,
-        watchedDate: entry.status === 'watched'
-          ? toLocalDTString(watchedDate ?? new Date())
-          : entry.watchedDate
-      })
+      await setOverallRating(entry, rating)
+      await setReview(entry, note)
+      // Read again: the two saves above made newer versions of the entry.
+      const saved = useStore.getState().library[entry.id]
+      if (pickedDate && saved) await setLibraryEntry({ ...saved, watchedDate: localDT(pickedDate) })
       toast.success('Updated')
       onClose()
     } catch {
@@ -78,7 +61,11 @@ export function MediaEditSheet({ open, onClose, entry }: MediaEditSheetProps) {
           {entry.status === 'watched' && (
             <div className="space-y-1.5">
               <Label>Date Watched</Label>
-              <DateTimePicker value={watchedDate ?? new Date()} onChange={setWatchedDate} allowFuture={settings.allowFutureDates} />
+              <DateTimePicker
+                value={pickedDate ?? new Date(parseDateMs(entry.watchedDate) ?? Date.now())}
+                onChange={setPickedDate}
+                allowFuture={settings.allowFutureDates}
+              />
             </div>
           )}
 
@@ -92,8 +79,8 @@ export function MediaEditSheet({ open, onClose, entry }: MediaEditSheetProps) {
             <Textarea
               id="review"
               placeholder="Add a personal note..."
-              value={review}
-              onChange={(e) => setReview(e.target.value)}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
               rows={4}
             />
           </div>

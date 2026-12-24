@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, KeyboardEvent } from 'react'
+import { useState, useMemo, KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { X, Loader2, Plus, Repeat2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog'
@@ -8,7 +8,7 @@ import { Textarea } from '../ui/textarea'
 import { DateTimePicker } from '../ui/date-time-picker'
 import { RatingInput } from './RatingInput'
 import { useStore } from '../../lib/store'
-import { uid, nowLocalDT, effectiveRating } from '../../lib/utils'
+import { uid, localDT, withTag, effectiveRating } from '../../lib/utils'
 import type { WatchHistoryEntry, MediaType } from '../../types'
 
 interface LogEntryModalProps {
@@ -21,15 +21,6 @@ interface LogEntryModalProps {
   existingEntry?: WatchHistoryEntry
   defaultRewatch?: boolean
   onSaved?: (entry: WatchHistoryEntry) => void | Promise<void>
-}
-
-function dtStringToDate(dt: string): Date {
-  return new Date(dt)
-}
-
-function dateToDtString(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 export function LogEntryModal({
@@ -47,15 +38,12 @@ export function LogEntryModal({
   // that same one rating, never the individual play.
   const [rating, setRating] = useState<number | null>(effectiveRating(libEntry, episodeKey))
   const [note, setNote] = useState(existingEntry?.note ?? '')
-  const [watchedDate, setWatchedDate] = useState<Date>(
-    dtStringToDate(existingEntry?.watchedAtDT ?? nowLocalDT())
-  )
+  const [watchedDate, setWatchedDate] = useState(() => new Date(existingEntry?.watchedAt ?? Date.now()))
   const [tags, setTags] = useState<string[]>(existingEntry?.tags ?? [])
   const [addingTag, setAddingTag] = useState(false)
   const [newTagInput, setNewTagInput] = useState('')
   const [isRewatch, setIsRewatch] = useState(existingEntry?.isRewatch ?? defaultRewatch ?? false)
   const [saving, setSaving] = useState(false)
-  const newTagRef = useRef<HTMLInputElement>(null)
 
   const allKnownTags = useMemo(() => {
     const freq: Record<string, number> = {}
@@ -76,15 +64,14 @@ export function LogEntryModal({
     return base.filter((t) => t.includes(q))
   }, [allKnownTags, tags, newTagInput])
 
-  useEffect(() => {
-    if (addingTag) setTimeout(() => newTagRef.current?.focus(), 50)
-  }, [addingTag])
-
-  const commitTag = (raw: string) => {
-    const tag = raw.trim().toLowerCase().replace(/[,;]/g, '')
-    if (tag && !tags.includes(tag)) setTags((prev) => [...prev, tag])
+  const closeTagInput = () => {
     setNewTagInput('')
     setAddingTag(false)
+  }
+
+  const commitTag = (raw: string) => {
+    setTags((prev) => withTag(prev, raw))
+    closeTagInput()
   }
 
   const removeTag = (tag: string) => setTags((prev) => prev.filter((t) => t !== tag))
@@ -93,24 +80,20 @@ export function LogEntryModal({
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault()
       commitTag(newTagInput)
-    } else if (e.key === 'Escape') {
-      setNewTagInput('')
-      setAddingTag(false)
     }
   }
 
   const handleSave = async () => {
-    if (newTagInput.trim()) commitTag(newTagInput)
     setSaving(true)
     try {
-      const watchedAtDT = dateToDtString(watchedDate)
+      const allTags = withTag(tags, newTagInput)   // with one still being typed
       const entry: WatchHistoryEntry = {
         id: existingEntry?.id ?? `hist:${uid()}`,
         mediaId,
         watchedAt: watchedDate.getTime(),
-        watchedAtDT,
+        watchedAtDT: localDT(watchedDate),
         note,
-        tags: tags.length > 0 ? tags : undefined,
+        tags: allTags.length > 0 ? allTags : undefined,
         episodeKey,
         episodeTitle,
         isRewatch: isRewatch || undefined
@@ -141,7 +124,12 @@ export function LogEntryModal({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-md" onClick={(e) => e.stopPropagation()}>
+      <DialogContent
+        className="max-w-md"
+        onClick={(e) => e.stopPropagation()}
+        // Escape leaves the tag field first, not the whole form.
+        onEscapeKeyDown={(e) => { if (addingTag) { e.preventDefault(); closeTagInput() } }}
+      >
         <DialogHeader>
           <DialogTitle>{existingEntry ? 'Edit Log Entry' : 'Log Watch'}</DialogTitle>
         </DialogHeader>
@@ -204,6 +192,7 @@ export function LogEntryModal({
                   <button
                     type="button"
                     onClick={() => removeTag(tag)}
+                    aria-label={`Remove tag ${tag}`}
                     className="text-primary/60 hover:text-primary transition-colors ml-0.5"
                   >
                     <X className="h-3 w-3" />
@@ -214,7 +203,9 @@ export function LogEntryModal({
                 <button
                   key={tag}
                   type="button"
-                  onClick={() => { const t = tag.trim().toLowerCase(); if (!tags.includes(t)) setTags((p) => [...p, t]) }}
+                  // Keep the focus in the tag field: leaving it adds what was typed so far.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => commitTag(tag)}
                   className="px-2.5 py-1 rounded-full bg-secondary text-muted-foreground hover:bg-primary/10 hover:text-primary text-xs transition-colors"
                 >
                   {tag}
@@ -223,15 +214,16 @@ export function LogEntryModal({
               {addingTag ? (
                 <span className="flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-primary/40 bg-primary/5">
                   <input
-                    ref={newTagRef}
+                    autoFocus
+                    aria-label="New tag"
                     value={newTagInput}
                     onChange={(e) => setNewTagInput(e.target.value)}
                     onKeyDown={handleNewTagKeyDown}
-                    onBlur={() => { if (newTagInput.trim()) commitTag(newTagInput); else setAddingTag(false) }}
+                    onBlur={() => commitTag(newTagInput)}
                     placeholder="tag name..."
                     className="w-20 text-xs bg-transparent outline-none text-foreground placeholder:text-muted-foreground/50"
                   />
-                  <button type="button" onClick={() => { setNewTagInput(''); setAddingTag(false) }} className="text-muted-foreground hover:text-foreground transition-colors">
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={closeTagInput} aria-label="Cancel new tag" className="text-muted-foreground hover:text-foreground transition-colors">
                     <X className="h-3 w-3" />
                   </button>
                 </span>

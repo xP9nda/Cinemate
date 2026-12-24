@@ -1,19 +1,21 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   ArrowLeft, Star, Clock, Calendar, Tv, Bookmark, Plus, Check, Clapperboard,
-  ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, Loader2, X, Ban, Zap,
-  ExternalLink, MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap
+  ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, X, Ban, Zap,
+  ExternalLink, MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap, type LucideIcon
 } from 'lucide-react'
 
-import { getMovie, getTV, getSeason } from '../lib/tmdb'
-import { clearCacheForMedia, getCacheUsageForMedia, type MediaCacheUsage } from '../lib/db'
+import { getMovie, getRegularSeasons, getTV } from '../lib/tmdb'
+import { clearCacheForMedia, getCacheUsageForMedia } from '../lib/db'
 import { useStore } from '../lib/store'
 import { keyCrewGroups, type CrewGroup } from '../lib/credits'
-import { isEpisodeRewatch, type MediaTarget, type CatalogEpisode } from '../lib/mediaActions'
+import { catalogFromSeasons, type MediaTarget } from '../lib/mediaActions'
+import { averageRuntime, isRewatching, playMinutes, showRuntime, watchedOf } from '../lib/mediaStats'
+import { isEpisodeRewatch, playsOf } from '../lib/plays'
 import {
-  cn, backdropUrl, posterUrl, fmtRuntime, fmtDate, fmtBytes,
-  releaseYear, statusLabel, fmtRating, fmtRelative, parseImportDate, effectiveRating
+  cn, backdropUrl, posterUrl, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, mediaLabel,
+  releaseYear, statusLabel, fmtRating, fmtRelative, parseImportDate, effectiveRating, timePattern
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Badge } from '../components/ui/badge'
@@ -25,6 +27,8 @@ import { CastRow, type CastMember } from '../components/shared/CastRow'
 import { SpoilerText } from '../components/shared/SpoilerText'
 import { MediaCard } from '../components/shared/MediaCard'
 import { LogEntryModal } from '../components/shared/LogEntryModal'
+import { LogAllDialog } from '../components/shared/LogAllDialog'
+import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Separator } from '../components/ui/separator'
 import { Popover, PopoverContent, PopoverAnchor, PopoverTrigger } from '../components/ui/popover'
@@ -32,29 +36,61 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { Input } from '../components/ui/input'
 import { Textarea } from '../components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { toast } from 'sonner'
 import type {
-  TMDbMovie, TMDbTV, TMDbSeason, MediaType, LibraryEntry,
-  SpoilerSettings, WatchHistoryEntry, ListItemMeta
+  TMDbMovie, TMDbTV, TMDbSeason, TMDbEpisode, TMDbSearchResult, MediaType,
+  EpisodeProgress, RatingSystem, TimeFormat, WatchHistoryEntry
 } from '../types'
 
-// Fetch many seasons with a concurrency cap so a 30-season show doesn't
-// flood the rate limiter and starve unrelated requests.
-async function fetchSeasonsThrottled(tvId: number, seasonNumbers: number[], limit: number): Promise<TMDbSeason[]> {
-  const results: TMDbSeason[] = new Array(seasonNumbers.length)
-  let cursor = 0
-  async function worker() {
-    while (true) {
-      const i = cursor++
-      if (i >= seasonNumbers.length) return
-      results[i] = await getSeason(tvId, seasonNumbers[i])
-    }
+const epKeyOf = (ep: TMDbEpisode): string => `${ep.season_number}:${ep.episode_number}`
+
+/**
+ * Bring a library show's runtimes in line with the episode data just loaded:
+ *  - its average (the fallback figure), rewritten only on a >=2 min delta so we don't
+ *    churn the library on cosmetic drift;
+ *  - the exact runtime of each already-tracked episode, so watch-time stats use real
+ *    durations where known. Episodes TMDb still has no runtime for are left untouched
+ *    (they keep using the average).
+ */
+function refreshRuntimes(libId: string, seasons: TMDbSeason[]): void {
+  const { library, setLibraryEntry } = useStore.getState()
+  const entry = library[libId]
+  const average = averageRuntime(seasons)
+  if (!entry || average === null) return
+  const runtime = entry.runtime == null || Math.abs(entry.runtime - average) >= 2 ? average : entry.runtime
+  const measured = seasons.flatMap((s) => s.episodes)
+    .filter((ep) => ep.runtime && entry.tvProgress?.[epKeyOf(ep)] && entry.tvProgress[epKeyOf(ep)].runtime !== ep.runtime)
+  if (runtime === entry.runtime && measured.length === 0) return
+  const tvProgress = measured.length === 0 ? entry.tvProgress : { ...entry.tvProgress }
+  for (const ep of measured) tvProgress![epKeyOf(ep)] = { ...tvProgress![epKeyOf(ep)], runtime: ep.runtime }
+  void setLibraryEntry({ ...entry, runtime, tvProgress })
+}
+
+/**
+ * Movies have no regular/guest distinction (guests stays empty). For TV,
+ * credits.cast is TMDb's curated main cast (the series regulars), while
+ * aggregate_credits aggregates everyone who appeared across all episodes - so
+ * anyone in aggregate but not in credits is a guest/recurring player. Episode
+ * counts come from aggregate for both groups.
+ */
+function castOf(movie: TMDbMovie | null, tv: TMDbTV | null): { regulars: CastMember[]; guests: CastMember[] } {
+  const main = ((movie ?? tv)?.credits?.cast ?? []).map((c) => ({
+    id: c.id, name: c.name, character: c.character, profile_path: c.profile_path,
+  }))
+  const everyone: CastMember[] = (tv?.aggregate_credits?.cast ?? []).map((c) => ({
+    id: c.id, name: c.name, character: c.roles?.[0]?.character ?? '',
+    profile_path: c.profile_path, episodeCount: c.total_episode_count,
+  }))
+  if (everyone.length === 0) return { regulars: main, guests: [] }
+  if (main.length === 0) return { regulars: everyone, guests: [] }
+  const mainIds = new Set(main.map((c) => c.id))
+  return {
+    regulars: everyone.filter((c) => mainIds.has(c.id)),
+    guests: everyone
+      .filter((c) => !mainIds.has(c.id))
+      .sort((a, b) => (b.episodeCount ?? 0) - (a.episodeCount ?? 0)),
   }
-  const workers: Promise<void>[] = []
-  for (let i = 0; i < Math.min(limit, seasonNumbers.length); i++) workers.push(worker())
-  await Promise.all(workers)
-  return results
 }
 
 type DetailParams = { type: string; id: string }
@@ -83,143 +119,79 @@ export function Detail() {
   const dropMedia = useStore(s => s.dropMedia)
   const undropMedia = useStore(s => s.undropMedia)
   const logEpisode = useStore(s => s.logEpisode)
-  const replayEpisode = useStore(s => s.replayEpisode)
-  const removeEpisodePlays = useStore(s => s.removeEpisodePlays)
-  const logAllEpisodes = useStore(s => s.logAllEpisodes)
   const startRewatch = useStore(s => s.startRewatch)
   const undoRewatch = useStore(s => s.undoRewatch)
   const reconcileMovieLog = useStore(s => s.reconcileMovieLog)
   const setOverallRating = useStore(s => s.setOverallRating)
   const setReview = useStore(s => s.setReview)
-  const setEpisodeRating = useStore(s => s.setEpisodeRating)
   const setSeasonRating = useStore(s => s.setSeasonRating)
-  const toggleListItem = useStore(s => s.toggleListItem)
-  const createListWith = useStore(s => s.createListWith)
 
   const [movie, setMovie] = useState<TMDbMovie | null>(null)
   const [tv, setTV] = useState<TMDbTV | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [allSeasons, setAllSeasons] = useState<TMDbSeason[]>([])
-  const [seasonsLoading, setSeasonsLoading] = useState(false)
+  const [seasonsState, setSeasonsState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [seasonsTry, setSeasonsTry] = useState(0)
   const [expandedSeasons, setExpandedSeasons] = useState<Set<number>>(new Set())
 
-  const [logModalOpen, setLogModalOpen] = useState(false)
-  const [logEpisodeKey, setLogEpisodeKey] = useState<string | undefined>()
-  const [logEpisodeTitle, setLogEpisodeTitle] = useState<string | undefined>()
-  const [logFirstEpisodeWatch, setLogFirstEpisodeWatch] = useState(false)
-  const [logDefaultRewatch, setLogDefaultRewatch] = useState(false)
+  // What the log modal is open for: an episode, or the movie when there is no episodeKey.
+  const [logging, setLogging] = useState<{
+    episodeKey?: string; episodeTitle?: string; firstWatch?: boolean; rewatch: boolean
+  } | null>(null)
   const [markAllConfirm, setMarkAllConfirm] = useState(false)
-  const [markingAll, setMarkingAll] = useState(false)
   const [dropConfirm, setDropConfirm] = useState(false)
   const [rewatchConfirm, setRewatchConfirm] = useState(false)
   const [resetCacheConfirm, setResetCacheConfirm] = useState(false)
   const [resettingCache, setResettingCache] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
   // Cache size is read off the in-memory map (not reactive), so refresh it
   // whenever the menu opens rather than on every render.
-  const [cacheUsage, setCacheUsage] = useState<MediaCacheUsage>({
-    count: 0, bytes: 0, detail: { count: 0, bytes: 0 }, seasons: { count: 0, bytes: 0 }, fetchedAt: 0,
-  })
+  const [cacheUsage, setCacheUsage] = useState(() => getCacheUsageForMedia(cacheType, tmdbId))
   // Bumped by "Reset Cache" to force the detail fetch to run again.
   const [reloadNonce, setReloadNonce] = useState(0)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [editingPlay, setEditingPlay] = useState<WatchHistoryEntry | null>(null)
-  const [listPickerOpen, setListPickerOpen] = useState(false)
-  const [newListName, setNewListName] = useState('')
-  const [creatingList, setCreatingList] = useState(false)
+  const [removingPlay, setRemovingPlay] = useState<WatchHistoryEntry | null>(null)
 
   // Cast list view - TV shows split series regulars from guest stars
   const [castTab, setCastTab] = useState<'regulars' | 'guests'>('regulars')
 
   // Specific plays modal
-  const [specificPlaysEpKey, setSpecificPlaysEpKey] = useState<string | null>(null)
-  const [specificPlaysTitle, setSpecificPlaysTitle] = useState('')
-  const [specificPlaysOpen, setSpecificPlaysOpen] = useState(false)
+  const [playsEpisode, setPlaysEpisode] = useState<TMDbEpisode | null>(null)
+  const [playsOpen, setPlaysOpen] = useState(false)
 
-  const detailReqId = useRef(0)
-  const seasonsReqId = useRef(0)
   const hasTriggeredScroll = useRef(false)
 
   useEffect(() => {
-    const id = ++detailReqId.current
-    setLoading(true); setError(null); setMovie(null); setTV(null); setAllSeasons([]); setCastTab('regulars')
-    const load = mediaType === 'movie' ? getMovie(tmdbId) : getTV(tmdbId)
+    let current = true
+    setLoading(true); setError(null); setMovie(null); setTV(null)
+    setAllSeasons([]); setSeasonsState('loading'); setCastTab('regulars')
+    const load = mediaType === 'movie'
+      ? getMovie(tmdbId).then((data) => { if (current) setMovie(data) })
+      : getTV(tmdbId).then((data) => { if (current) setTV(data) })
     load
-      .then((data) => {
-        if (id !== detailReqId.current) return
-        if (mediaType === 'movie') setMovie(data as TMDbMovie)
-        else setTV(data as TMDbTV)
-      })
-      .catch((e) => {
-        if (id !== detailReqId.current) return
-        setError(e.message)
-      })
-      .finally(() => {
-        if (id !== detailReqId.current) return
-        setLoading(false)
-      })
+      .catch((e) => { if (current) setError(e.message) })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
   }, [tmdbId, mediaType, reloadNonce])
 
   useEffect(() => {
-    if (!tv || mediaType === 'movie') return
-    const realSeasons = tv.seasons.filter((s) => s.season_number > 0)
-    if (realSeasons.length === 0) return
-    const id = ++seasonsReqId.current
-    setSeasonsLoading(true)
-    fetchSeasonsThrottled(tmdbId, realSeasons.map((s) => s.season_number), 4)
+    if (!tv) return
+    let current = true
+    setSeasonsState('loading')
+    getRegularSeasons(tv)
       .then((seasons) => {
-        if (id !== seasonsReqId.current) return
+        if (!current) return
         setAllSeasons(seasons)
-        setExpandedSeasons(
-          settings.seasonDisplay === 'start_collapsed'
-            ? new Set()
-            : new Set(seasons.map((s) => s.season_number))
-        )
-        // Refresh runtimes from the real episode data now that we have it:
-        //  - the show's average runtime (the fallback figure), rewritten only on a
-        //    >=2 min delta so we don't churn the library on cosmetic drift;
-        //  - the exact per-episode runtime onto each already-tracked episode, so
-        //    watch-time stats use real durations where known. Episodes TMDb still
-        //    has no runtime for are left untouched (they keep using the average).
-        const allEps = seasons.flatMap((s) => s.episodes)
-        const epsWithRuntime = allEps.filter((e) => (e.runtime ?? 0) > 0)
-        const libEntry = useStore.getState().library[`${mediaType}:${tmdbId}`]
-        if (libEntry && epsWithRuntime.length > 0) {
-          const avgRuntime = Math.round(epsWithRuntime.reduce((sum, e) => sum + e.runtime!, 0) / epsWithRuntime.length)
-          const avgChanged = libEntry.runtime == null || Math.abs(libEntry.runtime - avgRuntime) >= 2
-
-          let progressChanged = false
-          const nextProgress = libEntry.tvProgress ? { ...libEntry.tvProgress } : null
-          if (nextProgress) {
-            for (const e of epsWithRuntime) {
-              const key = `${e.season_number}:${e.episode_number}`
-              const prog = nextProgress[key]
-              if (prog && prog.runtime !== e.runtime) {
-                nextProgress[key] = { ...prog, runtime: e.runtime }
-                progressChanged = true
-              }
-            }
-          }
-
-          if (avgChanged || progressChanged) {
-            useStore.getState().setLibraryEntry({
-              ...libEntry,
-              ...(avgChanged ? { runtime: avgRuntime } : {}),
-              ...(progressChanged ? { tvProgress: nextProgress } : {}),
-            })
-          }
-        }
+        setExpandedSeasons(new Set(
+          settings.seasonDisplay === 'start_collapsed' ? [] : seasons.map((s) => s.season_number)
+        ))
+        setSeasonsState('ready')
+        refreshRuntimes(libId, seasons)
       })
-      .catch((err) => {
-        if (id !== seasonsReqId.current) return
-        console.error(err)
-      })
-      .finally(() => {
-        if (id !== seasonsReqId.current) return
-        setSeasonsLoading(false)
-      })
-  }, [tv, tmdbId, mediaType])
+      .catch(() => { if (current) setSeasonsState('failed') })
+    return () => { current = false }
+  }, [tv, seasonsTry])
 
   // Scroll to target episode when navigated from "Continue Watching"
   useEffect(() => {
@@ -248,7 +220,6 @@ export function Detail() {
   const year = releaseYear(movie?.release_date ?? tv?.first_air_date)
   const releaseDate = movie?.release_date ?? tv?.first_air_date
   const runtime = movie?.runtime
-  const effectiveRuntime = movie?.runtime ?? tv?.episode_run_time?.find(r => r > 0) ?? null
   const status = movie?.status ?? tv?.status
 
   // External links surfaced from the TMDb response (homepage, IMDb, socials).
@@ -266,24 +237,33 @@ export function Detail() {
 
   // Key crew (director / creator / writers / music / camera). A show has no
   // single director, so its `created_by` fills that slot instead.
-  const crewGroups = keyCrewGroups(
-    movie?.credits?.crew ?? tv?.credits?.crew,
-    tv?.created_by
+  const crewGroups = useMemo(
+    () => keyCrewGroups(movie?.credits?.crew ?? tv?.credits?.crew, tv?.created_by),
+    [movie, tv]
   )
+  const cast = useMemo(() => castOf(movie, tv), [movie, tv])
+  const recommendations = useMemo((): TMDbSearchResult[] =>
+    (movie?.recommendations?.results ?? tv?.recommendations?.results ?? [])
+      .slice(0, 12)
+      .map((item) => ({ ...item, media_type: movie ? 'movie' : 'tv' })), [movie, tv])
 
   // One reference to this title carrying full TMDb metadata, so any action that
   // has to create a library entry starts from complete data. Every media action
   // on this page funnels through a store action using this target.
-  const target: MediaTarget = {
+  const target = useMemo((): MediaTarget => ({
     mediaType,
     tmdbId,
-    title,
+    title: movie?.title ?? tv?.name ?? '',
     posterPath: movie?.poster_path ?? tv?.poster_path ?? null,
     backdropPath: movie?.backdrop_path ?? tv?.backdrop_path,
-    releaseYear: year,
-    genreIds: genres.map((g) => g.id),
-    runtime: effectiveRuntime,
-  }
+    releaseYear: releaseYear(movie?.release_date ?? tv?.first_air_date),
+    genreIds: (movie?.genres ?? tv?.genres ?? []).map((g) => g.id),
+    runtime: movie?.runtime ?? tv?.episode_run_time?.find(r => r > 0) ?? null,
+  }), [mediaType, tmdbId, movie, tv])
+
+  const show = useMemo(() => tv && showRuntime(tv, allSeasons, entry?.runtime), [tv, allSeasons, entry?.runtime])
+  const listedIds = useMemo(() => new Set(lists.flatMap((l) => l.itemIds)), [lists])
+  const listCount = lists.filter((l) => !l.rules?.enabled && l.itemIds.includes(libId)).length
 
   const handleWatchlistToggle = async () => {
     const res = await toggleWatchlist(target)
@@ -314,177 +294,74 @@ export function Detail() {
 
   const handleResetCache = async () => {
     setResettingCache(true)
-    await clearCacheForMedia(cacheType, tmdbId)
-    setResettingCache(false)
-    setResetCacheConfirm(false)
-    // Re-run the detail fetch; with the cache gone it goes back out to TMDb.
-    // Seasons follow automatically once the fresh show object lands.
-    setReloadNonce((n) => n + 1)
-    toast.success(`Cache reset for ${title}`)
-  }
-
-  // Mid-rewatch: a boundary is set and the show hasn't been fully re-watched yet.
-  const isRewatching = entry?.rewatchStartedAt != null && entry.status === 'in_progress'
-
-  // Lightweight metadata for adding this title to a list while it's not in the
-  // library - a list item doesn't need a library entry, it's just a reference.
-  const listItemMeta = (): ListItemMeta => ({
-    mediaType,
-    tmdbId,
-    title,
-    posterPath: movie?.poster_path ?? tv?.poster_path ?? null,
-    releaseYear: year,
-    addedAt: Date.now(),
-  })
-
-  const handleToggleList = async (listId: string) => {
-    const list = lists.find((l) => l.id === listId)
-    if (!list) return
-    // toggleListItem uses `meta` only when the title isn't in the library.
-    await toggleListItem(list, { itemId: libId, meta: listItemMeta() })
-  }
-
-  const handleToggleEpisodeList = async (listId: string, epKey: string) => {
-    const list = lists.find((l) => l.id === listId)
-    if (!list) return
-    const res = await toggleListItem(list, { itemId: `${libId}::${epKey}` })
-    toast.success(res === 'removed' ? 'Removed from list' : 'Added to list')
-  }
-
-  const handleCreateAndAddEpisodeList = async (name: string, epKey: string) => {
-    if (!name.trim()) return
-    const newList = await createListWith(name, { itemId: `${libId}::${epKey}` })
-    toast.success(`Added to "${newList.name}"`)
-  }
-
-  const handleCreateAndAddList = async () => {
-    if (!newListName.trim()) return
-    setCreatingList(true)
     try {
-      const newList = await createListWith(newListName, { itemId: libId, meta: listItemMeta() })
-      toast.success(`Added to "${newList.name}"`)
-      setNewListName('')
-      setCreatingList(false)
+      await clearCacheForMedia(cacheType, tmdbId)
+      setResetCacheConfirm(false)
+      // Re-run the detail fetch; with the cache gone it goes back out to TMDb.
+      // Seasons follow automatically once the fresh show object lands.
+      setReloadNonce((n) => n + 1)
+      toast.success(`Cache reset for ${title}`)
     } catch {
-      toast.error('Failed to create list')
-      setCreatingList(false)
+      toast.error('The cached data could not be deleted')
+    } finally {
+      setResettingCache(false)
     }
   }
 
-  // Unwatched episode ticked: opens modal so user can add rating/note/date. The
-  // episode carries no watched marker, but it can still be a rewatch - mid-rewatch
-  // every marker is cleared while the plays stay in history - so ask for the flag
-  // rather than assuming a first watch.
-  const handleEpisodeFirstLog = (seasonNum: number, epNum: number, epTitle: string) => {
-    const key = `${seasonNum}:${epNum}`
-    const state = useStore.getState()
-    setLogEpisodeKey(key)
-    setLogEpisodeTitle(`S${seasonNum}E${epNum}: ${epTitle}`)
-    setLogFirstEpisodeWatch(true)
-    setLogDefaultRewatch(isEpisodeRewatch(state.watchHistory, libId, key, state.library[libId]?.tvProgress))
-    setLogModalOpen(true)
+  // An unwatched episode can still be a rewatch - mid-rewatch every marker is
+  // cleared while the plays stay in history - so ask rather than assume a first watch.
+  const openEpisodeLog = useCallback((ep: TMDbEpisode) => {
+    const episodeKey = epKeyOf(ep)
+    const { library, watchHistory: history } = useStore.getState()
+    const progress = library[libId]?.tvProgress
+    setLogging({
+      episodeKey,
+      episodeTitle: `${episodeLabel(episodeKey)}: ${ep.name}`,
+      firstWatch: !progress?.[episodeKey]?.watchedAt,
+      rewatch: isEpisodeRewatch(history, libId, episodeKey, progress),
+    })
+  }, [libId])
+
+  const openEpisodePlays = useCallback((ep: TMDbEpisode) => {
+    setPlaysEpisode(ep)
+    setPlaysOpen(true)
+  }, [])
+
+  // Called once the log modal has saved a play. A first watch of an episode sets its
+  // marker and recomputes the show's status; the loaded seasons are passed as the
+  // catalogue so completion is detected without a refetch. A movie's status follows the
+  // watchlist rule. Another play of a watched episode changes nothing else.
+  const handlePlaySaved = async (play: WatchHistoryEntry) => {
+    if (movie) await reconcileMovieLog(target, play)
+    else if (logging?.firstWatch) await logEpisode(target, play, catalogFromSeasons(allSeasons))
   }
 
-  // Called after LogEntryModal saves a first-time episode watch: update tvProgress
-  // and recompute the show's status through the single source of truth. The loaded
-  // seasons are passed as the catalogue so completion is detected without a refetch.
-  const handleEpisodeModalSaved = async (histEntry: WatchHistoryEntry) => {
-    if (!histEntry.episodeKey) return
-    const catalog: CatalogEpisode[] = allSeasons.flatMap((s) =>
-      s.episodes.map((e) => ({ key: `${e.season_number}:${e.episode_number}`, airDate: e.air_date }))
-    )
-    await logEpisode(target, histEntry, catalog)
-  }
-
-  // Called after LogEntryModal saves for movies - promote status per the watchlist rule
-  const handleMovieSaved = async (histEntry: WatchHistoryEntry) => {
-    await reconcileMovieLog(target, histEntry)
-  }
-
-  // Replay an already-watched episode at current time (no modal) - always a rewatch
-  const handleEpisodeReplayNow = async (seasonNum: number, epNum: number, epTitle: string) => {
-    await replayEpisode(target, `${seasonNum}:${epNum}`, `S${seasonNum}E${epNum}: ${epTitle}`)
-    toast.success(`S${seasonNum}E${epNum} of ${title} logged again`)
-  }
-
-  // Open modal for logging with a custom date - rewatches auto-flag isRewatch
-  const handleEpisodeLog = (seasonNum: number, epNum: number, epTitle: string) => {
-    const key = `${seasonNum}:${epNum}`
-    const state = useStore.getState()
-    const currentEntry = state.library[libId]
-    const isFirstWatch = !currentEntry?.tvProgress?.[key]?.watchedAt
-    setLogEpisodeKey(key)
-    setLogEpisodeTitle(`S${seasonNum}E${epNum}: ${epTitle}`)
-    setLogFirstEpisodeWatch(isFirstWatch)
-    setLogDefaultRewatch(isEpisodeRewatch(state.watchHistory, libId, key, currentEntry?.tvProgress))
-    setLogModalOpen(true)
-  }
-
-  // Remove all plays and unwatch the episode; store sync handles tvProgress + library status
-  const handleEpisodeRemoveAllPlays = async (seasonNum: number, epNum: number) => {
-    await removeEpisodePlays(target, `${seasonNum}:${epNum}`)
-    toast.success(`Removed all plays of S${seasonNum}E${epNum} - ${title}`)
-  }
-
-  // Open specific plays modal for an episode
-  const handleViewPlays = (seasonNum: number, epNum: number, epTitle: string) => {
-    const key = `${seasonNum}:${epNum}`
-    setSpecificPlaysEpKey(key)
-    setSpecificPlaysTitle(`S${seasonNum}E${epNum}: ${epTitle}`)
-    setSpecificPlaysOpen(true)
-  }
-
-  const handleMarkAllWatched = async () => {
-    if (!allSeasons.length) return
-    setMarkingAll(true)
-    await logAllEpisodes(target, allSeasons)
-    setMarkingAll(false)
-    setMarkAllConfirm(false)
-    toast.success(`All episodes of ${title} marked as watched`)
+  const handleRemovePlay = async (play: WatchHistoryEntry) => {
+    await removeHistory(play.id)
+    toast.success('Play removed')
   }
 
   if (loading) return <DetailSkeleton />
   if (error) return (
     <div className="flex flex-col items-center justify-center h-full gap-4">
       <p className="text-muted-foreground">{error}</p>
-      <Button onClick={() => navigate(-1)} variant="outline"><ArrowLeft className="h-4 w-4 mr-2" /> Go Back</Button>
+      <div className="flex gap-2">
+        <Button onClick={() => navigate(-1)} variant="outline"><ArrowLeft className="h-4 w-4 mr-2" /> Go Back</Button>
+        <Button onClick={() => setReloadNonce((n) => n + 1)}>Try Again</Button>
+      </div>
     </div>
   )
 
-  const watchedEps = Object.values(entry?.tvProgress ?? {}).filter(p => p.watchedAt != null).length
-  const totalEps = tv?.number_of_episodes ?? 0
-  const progressPct = totalEps > 0 ? Math.round((watchedEps / totalEps) * 100) : 0
-  const totalRuntime = allSeasons.length > 0
-    ? allSeasons.flatMap(s => s.episodes).reduce((sum, ep) => sum + (ep.runtime ?? 0), 0)
-    : (tv?.episode_run_time?.find(r => r > 0) ?? 0) * (tv?.number_of_episodes ?? 0)
   const voteCount = movie?.vote_count ?? tv?.vote_count ?? 0
-  const mediaHistory = watchHistory.filter(h => h.mediaId === libId).sort((a, b) => b.watchedAt - a.watchedAt)
-
-  // Per-episode runtime map from TMDb when available (some episodes have
-  // their own runtime, others fall back to the show average).
-  const fallbackEpRuntime = entry?.runtime ?? tv?.episode_run_time?.find(r => r > 0) ?? 0
-  const epRuntimeFor = (epKey: string): number => {
-    if (allSeasons.length > 0) {
-      const [s, e] = epKey.split(':').map(Number)
-      const season = allSeasons.find(sn => sn.season_number === s)
-      const ep = season?.episodes.find(ep => ep.episode_number === e)
-      if (ep?.runtime && ep.runtime > 0) return ep.runtime
-    }
-    return fallbackEpRuntime
-  }
-  // Runtime of unique episodes the user has watched at least once.
-  const watchedEpRuntime = Object.entries(entry?.tvProgress ?? {})
-    .filter(([, p]) => p.watchedAt != null)
-    .reduce((sum, [key]) => sum + epRuntimeFor(key), 0)
+  const mediaHistory = playsOf(watchHistory, libId)   // newest first
+  const watched = show ? watchedOf(entry, show) : { minutes: 0, episodes: 0 }
+  const totalEps = show?.episodes ?? 0
+  const totalRuntime = show?.minutes ?? 0
+  const progressPct = totalEps > 0 ? Math.round((watched.episodes / totalEps) * 100) : 0
   // Total time invested, counting every logged play (so rewatches add up).
-  const totalTimeInvested = mediaHistory.reduce((sum, h) => {
-    if (h.episodeKey) return sum + epRuntimeFor(h.episodeKey)
-    return sum + (entry?.runtime ?? 0)
-  }, 0)
+  const totalTimeInvested = mediaHistory.reduce((sum, h) => sum + playMinutes(entry, h.episodeKey), 0)
   const rewatchPlays = mediaHistory.filter(h => h.isRewatch).length
-  const specificEpPlays = specificPlaysEpKey
-    ? mediaHistory.filter(h => h.episodeKey === specificPlaysEpKey).sort((a, b) => b.watchedAt - a.watchedAt)
-    : []
+  const episodePlays = playsEpisode ? playsOf(watchHistory, `${libId}::${epKeyOf(playsEpisode)}`) : []
 
   return (
     <ScrollArea className="h-full">
@@ -521,7 +398,7 @@ export function Detail() {
             {/* Info */}
             <div className="flex-1 pt-28 sm:pt-0 min-w-0">
               <div className="flex flex-wrap gap-2 mb-2">
-                <Badge variant="secondary">{mediaType === 'anime' ? 'Anime' : mediaType === 'movie' ? 'Movie' : 'TV Show'}</Badge>
+                <Badge variant="secondary">{mediaLabel(mediaType)}</Badge>
                 {status && <Badge variant="outline" className="bg-muted/50">{status}</Badge>}
               </div>
               <h1 className="font-serif text-2xl sm:text-3xl font-normal text-foreground break-words">{title}</h1>
@@ -538,22 +415,7 @@ export function Detail() {
                 )}
                 {runtime && <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{fmtRuntime(runtime)}</span>}
                 {voteAvg > 0 && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="flex items-center gap-1 cursor-default">
-                        <Star className="h-3.5 w-3.5 fill-warning text-warning" />
-                        <SpoilerText blur={settings.spoilerProtection.ratings}>
-                          {settings.ratingSystem === '5star'
-                            ? `${(voteAvg / 2).toFixed(1)}/5`
-                            : `${voteAvg.toFixed(1)}/10`}
-                        </SpoilerText>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="space-y-1">
-                      <p className="font-medium text-xs">TMDb community rating</p>
-                      <p className="text-xs opacity-70">{voteAvg.toFixed(1)} / 10{voteCount > 0 ? ` (${voteCount.toLocaleString()} votes)` : ''}</p>
-                    </TooltipContent>
-                  </Tooltip>
+                  <CommunityScore score={voteAvg} votes={voteCount} starClassName="h-3.5 w-3.5 fill-warning text-warning" />
                 )}
                 {tv && (
                   <span className="flex items-center gap-1">
@@ -585,7 +447,6 @@ export function Detail() {
                       href={link.href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={(e) => { e.preventDefault(); window.open(link.href, '_blank', 'noopener,noreferrer') }}
                       className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
                     >
                       <ExternalLink className="h-3 w-3" />
@@ -637,70 +498,15 @@ export function Detail() {
               </Button>
 
               {/* Add to list */}
-              <Popover open={listPickerOpen} onOpenChange={setListPickerOpen}>
-                <PopoverTrigger asChild>
-                  <Button size="sm" variant="outline" className="gap-1.5">
-                    <List className="h-3.5 w-3.5" />
-                    Add to List
-                    {(() => {
-                      // Count manual lists containing this title (library-backed or not).
-                      const n = lists.filter((l) => !l.rules?.enabled && l.itemIds.includes(libId)).length
-                      return n > 0 ? (
-                        <span className="ml-0.5 text-[10px] bg-primary/20 text-primary rounded-full px-1.5">{n}</span>
-                      ) : null
-                    })()}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-64 p-2" align="start">
-                  <p className="text-xs font-medium text-muted-foreground px-1 pb-1.5 border-b border-border/50 mb-1.5">Your Lists</p>
-                  {lists.length === 0 && (
-                    <p className="text-xs text-muted-foreground px-1 py-2">No lists yet. Create one below.</p>
+              <ListPicker itemId={libId} target={target} align="start">
+                <Button size="sm" variant="outline" className="gap-1.5">
+                  <List className="h-3.5 w-3.5" />
+                  Add to List
+                  {listCount > 0 && (
+                    <span className="ml-0.5 text-[10px] bg-primary/20 text-primary rounded-full px-1.5">{listCount}</span>
                   )}
-                  <div className="space-y-0.5 mb-2">
-                    {lists.map((list) => {
-                      const isSmart = !!list.rules?.enabled
-                      // itemIds is the membership source of truth - works whether
-                      // or not the title is in the library.
-                      const inList = list.itemIds.includes(libId)
-                      return (
-                        <button
-                          key={list.id}
-                          onClick={() => !isSmart && handleToggleList(list.id)}
-                          disabled={isSmart}
-                          title={isSmart ? 'Smart list - items determined by rules' : undefined}
-                          className={cn(
-                            'flex items-center gap-2 w-full px-2 py-1.5 rounded-md transition-colors text-left',
-                            isSmart ? 'cursor-not-allowed opacity-60' : 'hover:bg-secondary cursor-pointer'
-                          )}
-                        >
-                          <div className={cn('h-4 w-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors', inList ? 'bg-primary border-primary' : 'border-border')}>
-                            {inList && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                          </div>
-                          <span className="text-sm truncate flex-1">{list.name}</span>
-                          {isSmart && (
-                            <Zap className="h-2.5 w-2.5 text-primary flex-shrink-0" />
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <div className="border-t border-border/50 pt-2">
-                    <p className="text-xs text-muted-foreground px-1 mb-1.5">Create new list</p>
-                    <div className="flex gap-1.5">
-                      <Input
-                        value={newListName}
-                        onChange={(e) => setNewListName(e.target.value)}
-                        placeholder="List name..."
-                        className="h-7 text-xs"
-                        onKeyDown={(e) => e.key === 'Enter' && handleCreateAndAddList()}
-                      />
-                      <Button size="sm" className="h-7 px-2 text-xs flex-shrink-0" onClick={handleCreateAndAddList} disabled={!newListName.trim() || creatingList}>
-                        {creatingList ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Create'}
-                      </Button>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
+                </Button>
+              </ListPicker>
 
               {entry?.status === 'dropped' && (
                 <Button size="sm" variant="outline" onClick={handleUndrop} className="gap-1.5">
@@ -710,24 +516,13 @@ export function Detail() {
               )}
 
               {!tv && (
-                <Button size="sm" onClick={() => {
-                  setLogEpisodeKey(undefined)
-                  setLogFirstEpisodeWatch(false)
-                  setLogDefaultRewatch(useStore.getState().watchHistory.filter(h => h.mediaId === libId).length > 0)
-                  setLogModalOpen(true)
-                }} className="gap-1.5">
+                <Button size="sm" onClick={() => setLogging({ rewatch: mediaHistory.length > 0 })} className="gap-1.5">
                   <Plus className="h-3.5 w-3.5" />
                   Log Watch
                 </Button>
               )}
 
-              <DropdownMenu
-                open={moreOpen}
-                onOpenChange={(v) => {
-                  if (v) setCacheUsage(getCacheUsageForMedia(cacheType, tmdbId))
-                  setMoreOpen(v)
-                }}
-              >
+              <DropdownMenu onOpenChange={(open) => { if (open) setCacheUsage(getCacheUsageForMedia(cacheType, tmdbId)) }}>
                 <DropdownMenuTrigger asChild>
                   <Button size="sm" variant="outline" className="gap-1.5">
                     <MoreHorizontal className="h-3.5 w-3.5" />
@@ -737,11 +532,11 @@ export function Detail() {
                 <DropdownMenuContent align="start" className="w-56">
                   {tv && (
                     <>
-                      <DropdownMenuItem onClick={() => setMarkAllConfirm(true)}>
+                      <DropdownMenuItem onClick={() => setMarkAllConfirm(true)} disabled={seasonsState !== 'ready'}>
                         <Plus className="h-3.5 w-3.5" />
                         Log All Episodes
                       </DropdownMenuItem>
-                      {isRewatching ? (
+                      {isRewatching(entry) ? (
                         <DropdownMenuItem onClick={handleUndoRewatch}>
                           <RotateCcw className="h-3.5 w-3.5" />
                           Undo Rewatch
@@ -787,17 +582,17 @@ export function Detail() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>Progress</span>
-                  <span>{watchedEps} / {totalEps} episodes ({progressPct}%)</span>
+                  <span>{watched.episodes} / {totalEps} episodes ({progressPct}%)</span>
                 </div>
                 <Progress value={progressPct} />
-                {(watchedEpRuntime > 0 || totalTimeInvested > 0) && (
+                {(watched.minutes > 0 || totalTimeInvested > 0) && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/85 pt-1">
-                    {watchedEpRuntime > 0 && (
+                    {watched.minutes > 0 && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="inline-flex items-center gap-1 cursor-default">
                             <Clock className="h-3 w-3" />
-                            <span className="tabular-nums">{fmtRuntime(watchedEpRuntime)} watched</span>
+                            <span className="tabular-nums">{fmtRuntime(watched.minutes)} watched</span>
                             {totalRuntime > 0 && (
                               <span className="text-muted-foreground/60">/ {fmtRuntime(totalRuntime)}</span>
                             )}
@@ -808,7 +603,7 @@ export function Detail() {
                         </TooltipContent>
                       </Tooltip>
                     )}
-                    {totalTimeInvested > watchedEpRuntime && (
+                    {totalTimeInvested > watched.minutes && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="inline-flex items-center gap-1 cursor-default">
@@ -824,10 +619,8 @@ export function Detail() {
                         </TooltipContent>
                       </Tooltip>
                     )}
-                    {totalRuntime > 0 && watchedEps < totalEps && watchedEpRuntime > 0 && (
-                      <span className="inline-flex items-center gap-1 text-muted-foreground/70">
-                        <span>{fmtRuntime(Math.max(0, totalRuntime - watchedEpRuntime))} remaining</span>
-                      </span>
+                    {watched.minutes > 0 && watched.minutes < totalRuntime && (
+                      <span className="text-muted-foreground/70">{fmtRuntime(totalRuntime - watched.minutes)} remaining</span>
                     )}
                   </div>
                 )}
@@ -836,7 +629,7 @@ export function Detail() {
 
             {/* Note */}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">Note</label>
+              <label htmlFor="title-note" className="text-xs font-medium text-muted-foreground">Note</label>
               {/* Keyed per title so a pending draft can never land on the entry
                   we navigate to next - the remount flushes it to the old one. */}
               <NoteField
@@ -852,6 +645,7 @@ export function Detail() {
             <div className="mt-3 rounded-xl border border-border/50 bg-card overflow-hidden">
               <button
                 onClick={() => setHistoryOpen(!historyOpen)}
+                aria-expanded={historyOpen}
                 className="flex items-center gap-2 w-full text-left px-4 py-3.5 text-sm font-semibold hover:bg-secondary/30 transition-colors cursor-pointer"
               >
                 <History className="h-3.5 w-3.5 text-primary flex-shrink-0" />
@@ -875,10 +669,7 @@ export function Detail() {
                       timeFormat={settings.timeFormat}
                       displayRating={effectiveRating(entry, h.episodeKey)}
                       onEdit={() => setEditingPlay(h)}
-                      onDelete={async () => {
-                        await removeHistory(h.id)
-                        toast.success('Play removed')
-                      }}
+                      onDelete={() => setRemovingPlay(h)}
                     />
                   ))}
                 </div>
@@ -887,83 +678,52 @@ export function Detail() {
           )}
 
           {/* Cast */}
-          {(() => {
-            // Movies have no regular/guest distinction (guests stays empty). For TV,
-            // credits.cast is TMDb's curated main cast (the series regulars), while
-            // aggregate_credits aggregates everyone who appeared across all episodes -
-            // so anyone in aggregate but not in credits is a guest/recurring player.
-            // Episode counts come from aggregate for both groups.
-            let regulars: CastMember[] = []
-            let guests: CastMember[] = []
-            if (movie) {
-              regulars = (movie.credits?.cast ?? []).map((c) => ({
-                id: c.id, name: c.name, character: c.character, profile_path: c.profile_path,
-              }))
-            } else {
-              const aggCast: CastMember[] = (tv?.aggregate_credits?.cast ?? []).map((c) => ({
-                id: c.id, name: c.name, character: c.roles?.[0]?.character ?? '',
-                profile_path: c.profile_path, episodeCount: c.total_episode_count,
-              }))
-              const regularIds = new Set((tv?.credits?.cast ?? []).map((c) => c.id))
-              if (aggCast.length && regularIds.size) {
-                regulars = aggCast.filter((c) => regularIds.has(c.id))
-                guests = aggCast
-                  .filter((c) => !regularIds.has(c.id))
-                  .sort((a, b) => (b.episodeCount ?? 0) - (a.episodeCount ?? 0))
-              } else if (aggCast.length) {
-                regulars = aggCast
-              } else {
-                regulars = (tv?.credits?.cast ?? []).map((c) => ({
-                  id: c.id, name: c.name, character: c.character, profile_path: c.profile_path,
-                }))
-              }
-            }
-            if (!regulars.length && !guests.length) return null
-
-            const hasGuests = guests.length > 0
-            const activeTab = hasGuests ? castTab : 'regulars'
-            const shown = activeTab === 'guests' ? guests : regulars
-            return (
-              <section className="mt-8">
-                <div className="flex items-center justify-between gap-3 mb-3">
-                  <h2 className="font-semibold text-sm">Cast</h2>
-                  {hasGuests && (
-                    <div className="flex bg-secondary/60 rounded-md p-0.5 gap-0.5 border border-border/40 flex-shrink-0">
-                      {([['regulars', 'Regulars', regulars.length], ['guests', 'Guest Stars', guests.length]] as const).map(([key, label, count]) => (
-                        <button
-                          key={key}
-                          onClick={() => setCastTab(key)}
-                          className={cn(
-                            'px-2.5 py-1 text-xs font-medium rounded-sm cursor-pointer transition-colors whitespace-nowrap',
-                            activeTab === key
-                              ? 'bg-card text-foreground shadow-sm ring-1 ring-border/60'
-                              : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
-                          )}
-                        >
-                          {label} ({count})
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <CastRow
-                  key={activeTab}
-                  members={shown}
-                  blurEpisodeCounts={settings.spoilerProtection.actorEpisodeCounts}
-                  onSelect={(personId) => navigate(`/person/${personId}`, { state: { backLabel: title } })}
-                />
-              </section>
-            )
-          })()}
+          {cast.regulars.length + cast.guests.length > 0 && (
+            <section className="mt-8">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <h2 className="font-semibold text-sm">Cast</h2>
+                {cast.guests.length > 0 && (
+                  <div className="flex bg-secondary/60 rounded-md p-0.5 gap-0.5 border border-border/40 flex-shrink-0">
+                    {([['regulars', 'Regulars'], ['guests', 'Guest Stars']] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setCastTab(key)}
+                        aria-pressed={castTab === key}
+                        className={cn(
+                          'px-2.5 py-1 text-xs font-medium rounded-sm cursor-pointer transition-colors whitespace-nowrap',
+                          castTab === key
+                            ? 'bg-card text-foreground shadow-sm ring-1 ring-border/60'
+                            : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
+                        )}
+                      >
+                        {label} ({cast[key].length})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <CastRow
+                key={castTab}
+                members={cast[castTab]}
+                blurEpisodeCounts={settings.spoilerProtection.actorEpisodeCounts}
+                onSelect={(personId) => navigate(`/person/${personId}`, { state: { backLabel: title } })}
+              />
+            </section>
+          )}
 
           {/* TV: All seasons + episodes */}
           {tv && (
             <section className="mt-8">
               <h2 className="font-semibold text-sm mb-4">Episodes</h2>
 
-              {seasonsLoading ? (
+              {seasonsState === 'loading' ? (
                 <div className="space-y-2">
                   {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-24 rounded-lg" />)}
+                </div>
+              ) : seasonsState === 'failed' ? (
+                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                  The episodes could not be loaded.
+                  <Button size="sm" variant="outline" onClick={() => setSeasonsTry((n) => n + 1)}>Try Again</Button>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -975,16 +735,12 @@ export function Detail() {
                       return next
                     })
 
-                    const isEpWatched = (ep: typeof season.episodes[number]) =>
-                      !!entry?.tvProgress?.[`${ep.season_number}:${ep.episode_number}`]?.watchedAt
-                    const watchedInSeason = season.episodes.filter(isEpWatched).length
-
-                    // Per-episode runtime, falling back to the show average when an
-                    // episode carries no runtime of its own.
-                    const epRt = (ep: typeof season.episodes[number]) =>
-                      ep.runtime && ep.runtime > 0 ? ep.runtime : fallbackEpRuntime
-                    const seasonRuntime = season.episodes.reduce((sum, ep) => sum + epRt(ep), 0)
-                    const seasonWatchedRuntime = season.episodes.filter(isEpWatched).reduce((sum, ep) => sum + epRt(ep), 0)
+                    const watchedEpisodes = season.episodes.filter((ep) => entry?.tvProgress?.[epKeyOf(ep)]?.watchedAt)
+                    const watchedInSeason = watchedEpisodes.length
+                    const minutesOf = (episodes: TMDbEpisode[]) =>
+                      episodes.reduce((sum, ep) => sum + (show?.epRuntime.get(epKeyOf(ep)) ?? 0), 0)
+                    const seasonRuntime = minutesOf(season.episodes)
+                    const seasonWatchedRuntime = minutesOf(watchedEpisodes)
 
                     // Air span from the first to the last episode that has aired.
                     const airDates = season.episodes
@@ -1020,11 +776,16 @@ export function Detail() {
                             className="flex items-center gap-3 cursor-pointer select-none"
                             onClick={toggleExpand}
                           >
-                            {isExpanded
-                              ? <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                              : <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                            }
-                            <h3 className="font-medium text-sm">Season {season.season_number}</h3>
+                            <h3 className="font-medium text-sm">
+                              {/* A click on it reaches the row, which toggles the season. */}
+                              <button aria-expanded={isExpanded} className="flex items-center gap-3 cursor-pointer">
+                                {isExpanded
+                                  ? <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                                  : <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                                }
+                                Season {season.season_number}
+                              </button>
+                            </h3>
                             {entry && isExpanded && (
                               <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                                 <span className="text-xs text-muted-foreground">Rating:</span>
@@ -1078,25 +839,12 @@ export function Detail() {
                                 </span>
                               )}
                               {avgScore > 0 && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <span className="inline-flex items-center gap-1 cursor-default">
-                                      <Star className="h-3 w-3 fill-warning text-warning" />
-                                      <SpoilerText blur={settings.spoilerProtection.ratings}>
-                                        {settings.ratingSystem === '5star'
-                                          ? `${(avgScore / 2).toFixed(1)}/5`
-                                          : `${avgScore.toFixed(1)}/10`}
-                                      </SpoilerText>
-                                    </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="bottom" className="space-y-1">
-                                    <p className="font-medium text-xs">Average TMDb episode rating</p>
-                                    <p className="text-xs opacity-70">
-                                      {avgScore.toFixed(1)} / 10 across {ratedEps.length} rated episode{ratedEps.length !== 1 ? 's' : ''}
-                                      {seasonVoteCount > 0 ? ` (${seasonVoteCount.toLocaleString()} votes)` : ''}
-                                    </p>
-                                  </TooltipContent>
-                                </Tooltip>
+                                <CommunityScore
+                                  score={avgScore}
+                                  votes={seasonVoteCount}
+                                  label="Average TMDb episode rating"
+                                  detail={` across ${ratedEps.length} rated episode${ratedEps.length !== 1 ? 's' : ''}`}
+                                />
                               )}
                             </div>
                           )}
@@ -1112,33 +860,18 @@ export function Detail() {
                               </div>
                             )}
                             {season.episodes.map((ep) => {
-                              const epKey = `${ep.season_number}:${ep.episode_number}`
-                              const epProgress = entry?.tvProgress?.[epKey]
-                              const watched = !!epProgress?.watchedAt
-                              const epPlaysCount = mediaHistory.filter(h => h.episodeKey === epKey).length
-
+                              const itemId = `${libId}::${epKeyOf(ep)}`
                               return (
                                 <EpisodeRow
                                   key={ep.id}
                                   ep={ep}
-                                  epKey={epKey}
-                                  libId={libId}
-                                  watched={watched}
-                                  playsCount={epPlaysCount}
-                                  rating={epProgress?.rating ?? null}
-                                  entry={entry}
-                                  settings={settings}
-                                  spoilerProtection={settings.spoilerProtection}
-                                  lists={lists}
-                                  onFirstLog={() => handleEpisodeFirstLog(ep.season_number, ep.episode_number, ep.name)}
-                                  onReplayNow={() => handleEpisodeReplayNow(ep.season_number, ep.episode_number, ep.name)}
-                                  onLog={() => handleEpisodeLog(ep.season_number, ep.episode_number, ep.name)}
-                                  onRemoveAllPlays={() => handleEpisodeRemoveAllPlays(ep.season_number, ep.episode_number)}
-                                  onViewPlays={() => handleViewPlays(ep.season_number, ep.episode_number, ep.name)}
-                                  onViewAllPlays={() => navigate(`/log?mediaId=${encodeURIComponent(libId)}&episodeKey=${encodeURIComponent(epKey)}`)}
-                                  onToggleList={(listId) => handleToggleEpisodeList(listId, epKey)}
-                                  onCreateAndAddList={(name) => handleCreateAndAddEpisodeList(name, epKey)}
-                                  onRating={async (v) => { await setEpisodeRating(target, epKey, v) }}
+                                  target={target}
+                                  progress={entry?.tvProgress?.[epKeyOf(ep)]}
+                                  inLibrary={!!entry}
+                                  playsCount={playsOf(watchHistory, itemId).length}
+                                  listed={listedIds.has(itemId)}
+                                  onLog={openEpisodeLog}
+                                  onViewPlays={openEpisodePlays}
                                 />
                               )
                             })}
@@ -1153,18 +886,12 @@ export function Detail() {
           )}
 
           {/* Recommendations */}
-          {((movie?.recommendations?.results ?? tv?.recommendations?.results) ?? []).length > 0 && (
+          {recommendations.length > 0 && (
             <section className="mt-8">
               <h2 className="font-semibold text-sm mb-3">You May Also Like</h2>
               <ScrollableRow>
-                {(movie?.recommendations?.results ?? tv?.recommendations?.results ?? []).slice(0, 12).map((item) => (
-                  <MediaCard
-                    key={item.id}
-                    item={{ ...item, media_type: mediaType === 'anime' ? 'tv' : mediaType }}
-                    mediaType={mediaType}
-                    backLabel={title}
-                    width={144}
-                  />
+                {recommendations.map((item) => (
+                  <MediaCard key={item.id} item={item} backLabel={title} width={144} />
                 ))}
               </ScrollableRow>
             </section>
@@ -1173,22 +900,16 @@ export function Detail() {
       </div>
 
       {/* Log watch modal */}
-      {logModalOpen && (
+      {logging && (
         <LogEntryModal
-          open={logModalOpen}
-          onClose={() => {
-            setLogModalOpen(false)
-            setLogEpisodeKey(undefined)
-            setLogEpisodeTitle(undefined)
-            setLogFirstEpisodeWatch(false)
-            setLogDefaultRewatch(false)
-          }}
+          open
+          onClose={() => setLogging(null)}
           mediaId={libId}
           mediaTitle={title}
-          episodeKey={logEpisodeKey}
-          episodeTitle={logEpisodeTitle}
-          defaultRewatch={logDefaultRewatch}
-          onSaved={logFirstEpisodeWatch ? handleEpisodeModalSaved : (movie ? handleMovieSaved : undefined)}
+          episodeKey={logging.episodeKey}
+          episodeTitle={logging.episodeTitle}
+          defaultRewatch={logging.rewatch}
+          onSaved={handlePlaySaved}
         />
       )}
 
@@ -1205,161 +926,112 @@ export function Detail() {
         />
       )}
 
-      {/* Confirm drop show */}
-      <Dialog open={dropConfirm} onOpenChange={setDropConfirm}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Drop {title}?</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This will mark the show as dropped and remove it from Up Next. Your episode progress and watch log entries will be kept.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setDropConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={handleDrop} className="gap-1.5">
-              <Ban className="h-3.5 w-3.5" />
-              Drop Show
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {removingPlay && (
+        <ConfirmDialog
+          open
+          title="Remove this play?"
+          action="Remove"
+          destructive
+          onConfirm={() => { setRemovingPlay(null); void handleRemovePlay(removingPlay) }}
+          onClose={() => setRemovingPlay(null)}
+        >
+          This play of <span className="font-medium text-foreground">{removingPlay.episodeTitle ?? title}</span> will be permanently removed from your watch history.
+        </ConfirmDialog>
+      )}
 
-      {/* Confirm start rewatch */}
-      <Dialog open={rewatchConfirm} onOpenChange={setRewatchConfirm}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Rewatch {title}?</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This resets all episode progress so you can watch {title} again from the start. Your watch history ({mediaHistory.length} {mediaHistory.length === 1 ? 'play' : 'plays'}), ratings, and total watch time are kept.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setRewatchConfirm(false)}>Cancel</Button>
-            <Button onClick={handleStartRewatch} className="gap-1.5">
-              <Repeat2 className="h-3.5 w-3.5" />
-              Start Rewatch
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={dropConfirm}
+        title={`Drop ${title}?`}
+        action="Drop Show"
+        destructive
+        onConfirm={handleDrop}
+        onClose={() => setDropConfirm(false)}
+      >
+        This will mark the show as dropped and remove it from Up Next. Your episode progress and watch log entries will be kept.
+      </ConfirmDialog>
 
-      {/* Confirm reset cached TMDb data */}
-      <Dialog open={resetCacheConfirm} onOpenChange={(v) => !resettingCache && setResetCacheConfirm(v)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Reset cache for {title}?</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Cinemate keeps a local copy of everything TMDb returns for a title so pages open instantly and repeat visits do not spend API requests. Resetting deletes that copy and fetches it again right away.
-          </p>
+      <ConfirmDialog
+        open={rewatchConfirm}
+        title={`Rewatch ${title}?`}
+        action="Start Rewatch"
+        onConfirm={handleStartRewatch}
+        onClose={() => setRewatchConfirm(false)}
+      >
+        This resets all episode progress so you can watch {title} again from the start. Your watch history ({mediaHistory.length} {mediaHistory.length === 1 ? 'play' : 'plays'}), ratings, and total watch time are kept.
+      </ConfirmDialog>
 
-          {cacheUsage.count === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Nothing is cached for {title} at the moment, so there is nothing to delete.
-            </p>
-          ) : (
-            <div className="rounded-lg border border-border/50 bg-secondary/30 divide-y divide-border/50">
-              {cacheUsage.detail.count > 0 && (
-                <div className="flex items-start gap-2.5 p-3">
-                  <Clapperboard className="h-3.5 w-3.5 mt-0.5 text-muted-foreground flex-shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <p className="text-sm font-medium">{tv ? 'Show details' : 'Movie details'}</p>
-                      <span className="text-xs text-muted-foreground tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.detail.bytes)}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Overview, {tv ? 'first air date, status, network' : 'release date, runtime, budget'}, genres, poster and backdrop paths, TMDb rating, cast and crew, trailers, recommended and similar titles, and external links{tv ? ', plus the season list' : ''}.
-                    </p>
-                  </div>
-                </div>
-              )}
-              {cacheUsage.seasons.count > 0 && (
-                <div className="flex items-start gap-2.5 p-3">
-                  <Tv className="h-3.5 w-3.5 mt-0.5 text-muted-foreground flex-shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <p className="text-sm font-medium">
-                        {cacheUsage.seasons.count} cached {cacheUsage.seasons.count === 1 ? 'season' : 'seasons'}
-                      </p>
-                      <span className="text-xs text-muted-foreground tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.seasons.bytes)}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Per episode: title, number, overview, air date, runtime, still image and TMDb rating. This is what the episode list and your progress totals are drawn from.
-                    </p>
-                  </div>
-                </div>
-              )}
-              <div className="flex items-baseline justify-between gap-3 px-3 py-2 text-xs">
-                <span className="text-muted-foreground">
-                  {cacheUsage.count} {cacheUsage.count === 1 ? 'entry' : 'entries'}
-                  {cacheUsage.fetchedAt > 0 && `, newest fetched ${fmtRelative(cacheUsage.fetchedAt)}`}
-                </span>
-                <span className="font-medium tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.bytes)}</span>
-              </div>
+      <ConfirmDialog
+        open={resetCacheConfirm}
+        title={`Reset cache for ${title}?`}
+        action="Reset Cache"
+        destructive
+        busy={resettingCache}
+        className="max-w-md"
+        onConfirm={handleResetCache}
+        onClose={() => setResetCacheConfirm(false)}
+      >
+        <p>
+          Cinemate keeps a local copy of everything TMDb returns for a title so pages open instantly and repeat visits do not spend API requests. Resetting deletes that copy and fetches it again right away.
+        </p>
+
+        {cacheUsage.count === 0 ? (
+          <p>Nothing is cached for {title} at the moment, so there is nothing to delete.</p>
+        ) : (
+          <div className="rounded-lg border border-border/50 bg-secondary/30 divide-y divide-border/50">
+            {cacheUsage.detail.count > 0 && (
+              <CachePart icon={Clapperboard} label={tv ? 'Show details' : 'Movie details'} bytes={cacheUsage.detail.bytes}>
+                Overview, {tv ? 'first air date, status, network' : 'release date, runtime, budget'}, genres, poster and backdrop paths, TMDb rating, cast and crew, trailers, recommended titles, and external links{tv ? ', plus the season list' : ''}.
+              </CachePart>
+            )}
+            {cacheUsage.seasons.count > 0 && (
+              <CachePart icon={Tv} label={`${cacheUsage.seasons.count} cached ${cacheUsage.seasons.count === 1 ? 'season' : 'seasons'}`} bytes={cacheUsage.seasons.bytes}>
+                Per episode: title, number, overview, air date, runtime, still image and TMDb rating. This is what the episode list and your progress totals are drawn from.
+              </CachePart>
+            )}
+            <div className="flex items-baseline justify-between gap-3 px-3 py-2 text-xs">
+              <span>
+                {cacheUsage.count} {cacheUsage.count === 1 ? 'entry' : 'entries'}
+                {cacheUsage.fetchedAt > 0 && `, newest fetched ${fmtRelative(cacheUsage.fetchedAt)}`}
+              </span>
+              <span className="font-medium text-foreground tabular-nums flex-shrink-0">{fmtBytes(cacheUsage.bytes)}</span>
             </div>
-          )}
+          </div>
+        )}
 
-          <p className="text-sm text-muted-foreground">
-            None of your own data is touched: your library entry, ratings, review, watch history and list membership all live separately and are kept.
-          </p>
+        <p>
+          None of your own data is touched: your library entry, ratings, review, watch history and list membership all live separately and are kept.
+        </p>
+      </ConfirmDialog>
 
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setResetCacheConfirm(false)} disabled={resettingCache}>Cancel</Button>
-            <Button variant="destructive" onClick={handleResetCache} disabled={resettingCache} className="gap-1.5">
-              {resettingCache ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <DatabaseZap className="h-3.5 w-3.5" />}
-              Reset Cache
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Confirm log all episodes */}
-      <Dialog open={markAllConfirm} onOpenChange={(v) => !markingAll && setMarkAllConfirm(v)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Log all episodes as watched?</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This will log all {allSeasons.reduce((n, s) => n + s.episodes.length, 0)} episode{allSeasons.reduce((n, s) => n + s.episodes.length, 0) !== 1 ? 's' : ''} across {allSeasons.length} season{allSeasons.length !== 1 ? 's' : ''} as watched right now. Previously logged episodes will get an additional play entry.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setMarkAllConfirm(false)} disabled={markingAll}>Cancel</Button>
-            <Button onClick={handleMarkAllWatched} disabled={markingAll} className="gap-1.5">
-              {markingAll && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {markingAll ? 'Logging' : 'Log All Episodes'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {markAllConfirm && <LogAllDialog target={target} seasons={allSeasons} onClose={() => setMarkAllConfirm(false)} />}
 
       {/* Specific plays for an episode */}
-      <Dialog open={specificPlaysOpen} onOpenChange={setSpecificPlaysOpen}>
+      <Dialog open={playsOpen} onOpenChange={setPlaysOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Plays for {specificPlaysTitle}</DialogTitle>
-            {specificEpPlays.length > 0 && (
+            <DialogTitle>Plays for {playsEpisode && `${episodeLabel(epKeyOf(playsEpisode))}: ${playsEpisode.name}`}</DialogTitle>
+            {episodePlays.length > 0 && (
               <p className="text-xs text-muted-foreground mt-0.5">
-                {specificEpPlays.length} {specificEpPlays.length === 1 ? 'play' : 'plays'} recorded
+                {episodePlays.length} {episodePlays.length === 1 ? 'play' : 'plays'} recorded
               </p>
             )}
           </DialogHeader>
           <div className="space-y-2 max-h-[60vh] overflow-y-auto py-1 pr-1">
-            {specificEpPlays.length === 0 ? (
+            {episodePlays.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-4">No plays recorded.</p>
             ) : (
-              specificEpPlays.map((h, idx) => (
+              episodePlays.map((h, idx) => (
                 <SpecificPlayRow
                   key={h.id}
                   play={h}
                   index={idx + 1}
-                  total={specificEpPlays.length}
+                  total={episodePlays.length}
                   ratingSystem={settings.ratingSystem}
                   timeFormat={settings.timeFormat}
-                  episodeRating={specificPlaysEpKey ? effectiveRating(entry, specificPlaysEpKey) : null}
-                  onRemove={async () => {
-                    await removeHistory(h.id)
-                    toast.success('Play removed')
-                    if (specificEpPlays.length <= 1) setSpecificPlaysOpen(false)
+                  episodeRating={effectiveRating(entry, h.episodeKey)}
+                  onRemove={() => {
+                    void handleRemovePlay(h)
+                    if (episodePlays.length <= 1) setPlaysOpen(false)
                   }}
                 />
               ))
@@ -1368,6 +1040,27 @@ export function Detail() {
         </DialogContent>
       </Dialog>
     </ScrollArea>
+  )
+}
+
+/** One row of the "what is cached" table in the reset dialog. */
+function CachePart({ icon: Icon, label, bytes, children }: {
+  icon: LucideIcon
+  label: string
+  bytes: number
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex items-start gap-2.5 p-3">
+      <Icon className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="text-sm font-medium text-foreground">{label}</p>
+          <span className="text-xs tabular-nums flex-shrink-0">{fmtBytes(bytes)}</span>
+        </div>
+        <p className="text-xs mt-0.5">{children}</p>
+      </div>
+    </div>
   )
 }
 
@@ -1495,6 +1188,7 @@ function NoteField({ value, onCommit }: { value: string; onCommit: (note: string
 
   return (
     <Textarea
+      id="title-note"
       value={draft}
       onChange={(e) => {
         setDraft(e.target.value)
@@ -1509,39 +1203,160 @@ function NoteField({ value, onCommit }: { value: string; onCommit: (note: string
   )
 }
 
-interface EpisodeRowProps {
-  ep: { id: number; episode_number: number; season_number: number; name: string; overview: string; air_date: string | null; runtime: number | null; vote_average: number; vote_count?: number }
-  epKey: string
-  libId: string
-  watched: boolean
-  playsCount: number
-  rating: number | null
-  entry: LibraryEntry | undefined
-  settings: { ratingSystem: string }
-  spoilerProtection: SpoilerSettings
-  lists: import('../types').CustomList[]
-  onFirstLog: () => void
-  onReplayNow: () => void
-  onLog: () => void
-  onRemoveAllPlays: () => void
-  onViewPlays: () => void
-  onViewAllPlays: () => void
-  onToggleList: (listId: string) => void
-  onCreateAndAddList: (name: string) => void
-  onRating: (v: number | null) => void
+/**
+ * TMDb's score of a title, a season or an episode. Blurred when ratings are spoilers;
+ * the tooltip then leaves the number out too.
+ */
+function CommunityScore({ score, votes, label = 'TMDb community rating', detail = '', starClassName = 'h-3 w-3 fill-warning text-warning' }: {
+  score: number
+  votes?: number
+  label?: string
+  detail?: string
+  starClassName?: string
+}) {
+  const { ratingSystem, spoilerProtection } = useStore(s => s.settings)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex items-center gap-1 cursor-default">
+          <Star className={starClassName} />
+          <SpoilerText blur={spoilerProtection.ratings}>{fmtScore(score, ratingSystem)}</SpoilerText>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="space-y-1">
+        <p className="font-medium text-xs">{label}</p>
+        {!spoilerProtection.ratings && (
+          <p className="text-xs opacity-70">
+            {score.toFixed(1)} / 10{detail}{votes ? ` (${votes.toLocaleString()} votes)` : ''}
+          </p>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
-function EpisodeRow({
-  ep, epKey, libId, watched, playsCount, rating, entry, settings, spoilerProtection, lists,
-  onFirstLog, onReplayNow, onLog, onRemoveAllPlays, onViewPlays, onViewAllPlays, onToggleList, onCreateAndAddList, onRating
+/** Popover on `children` with every list, to put a title or an episode in or start a new list with it. */
+function ListPicker({ itemId, target, align, children }: {
+  itemId: string
+  target?: MediaTarget       // for a title, which can be listed without being in the library
+  align: 'start' | 'end'
+  children: React.ReactElement
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent className="w-64 p-2" align={align}>
+        <ListChoices itemId={itemId} target={target} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function ListChoices({ itemId, target }: { itemId: string; target?: MediaTarget }) {
+  const lists = useStore(s => s.lists)
+  const toggleListItem = useStore(s => s.toggleListItem)
+  const createListWith = useStore(s => s.createListWith)
+  const [name, setName] = useState('')
+
+  const handleCreate = async () => {
+    if (!name.trim()) return
+    const list = await createListWith(name, itemId, target)
+    setName('')
+    toast.success(`Added to "${list.name}"`)
+  }
+
+  return (
+    <>
+      <p className="text-xs font-medium text-muted-foreground px-1 pb-1.5 border-b border-border/50 mb-1.5">Your Lists</p>
+      {lists.length === 0 && (
+        <p className="text-xs text-muted-foreground px-1 py-2">No lists yet. Create one below.</p>
+      )}
+      <div className="space-y-0.5 mb-2 max-h-60 overflow-y-auto">
+        {lists.map((list) => {
+          const isSmart = !!list.rules?.enabled
+          const inList = list.itemIds.includes(itemId)
+          return (
+            <button
+              key={list.id}
+              role="checkbox"
+              aria-checked={inList}
+              onClick={() => toggleListItem(list, itemId, target)}
+              disabled={isSmart}
+              title={isSmart ? 'Smart list - items determined by rules' : undefined}
+              className={cn(
+                'flex items-center gap-2 w-full px-2 py-1.5 rounded-md transition-colors text-left',
+                isSmart ? 'cursor-not-allowed opacity-60' : 'hover:bg-secondary cursor-pointer'
+              )}
+            >
+              <div className={cn('h-4 w-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors', inList ? 'bg-primary border-primary' : 'border-border')}>
+                {inList && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
+              </div>
+              <span className="text-sm truncate flex-1">{list.name}</span>
+              {isSmart && <Zap className="h-2.5 w-2.5 text-primary flex-shrink-0" />}
+            </button>
+          )
+        })}
+      </div>
+      <div className="border-t border-border/50 pt-2">
+        <p className="text-xs text-muted-foreground px-1 mb-1.5">Create new list</p>
+        <div className="flex gap-1.5">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="List name..."
+            aria-label="New list name"
+            className="h-7 text-xs"
+            onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
+          />
+          <Button size="sm" className="h-7 px-2 text-xs flex-shrink-0" onClick={handleCreate} disabled={!name.trim()}>
+            Create
+          </Button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+interface EpisodeRowProps {
+  ep: TMDbEpisode
+  target: MediaTarget
+  progress: EpisodeProgress | undefined
+  inLibrary: boolean
+  playsCount: number
+  listed: boolean
+  onLog: (ep: TMDbEpisode) => void
+  onViewPlays: (ep: TMDbEpisode) => void
+}
+
+// Memoised: a long show has hundreds of these, and opening a dialog or logging one
+// episode changes nothing for the others.
+const EpisodeRow = memo(function EpisodeRow({
+  ep, target, progress, inLibrary, playsCount, listed, onLog, onViewPlays
 }: EpisodeRowProps) {
+  const navigate = useNavigate()
+  const { ratingSystem, spoilerProtection } = useStore(s => s.settings)
   const [replayOpen, setReplayOpen] = useState(false)
   const [ratingOpen, setRatingOpen] = useState(false)
-  const [listPickerOpen, setListPickerOpen] = useState(false)
-  const [newEpListName, setNewEpListName] = useState('')
-  const episodeItemId = `${libId}::${epKey}`
+  const libId = `${target.mediaType}:${target.tmdbId}`
+  const epKey = epKeyOf(ep)
+  const label = episodeLabel(epKey)
+  const rating = progress?.rating ?? null
+  const watched = !!progress?.watchedAt
   const blurTitle = !watched && spoilerProtection.episodeTitles
   const blurDesc = !watched && spoilerProtection.episodeDescriptions
+
+  // Another watch at the current time, without the modal - always a rewatch.
+  const handleReplayNow = async () => {
+    setReplayOpen(false)
+    await useStore.getState().replayEpisode(target, epKey, `${label}: ${ep.name}`)
+    toast.success(`${label} of ${target.title} logged again`)
+  }
+
+  const handleRemovePlays = async () => {
+    setReplayOpen(false)
+    await useStore.getState().removeEpisodePlays(target, epKey)
+    toast.success(`Removed all plays of ${label} - ${target.title}`)
+  }
 
   return (
     <div data-ep-key={epKey} className={cn('group rounded-lg border transition-colors', watched ? 'border-primary/20 bg-primary/5' : 'border-border/50 bg-card')}>
@@ -1549,12 +1364,12 @@ function EpisodeRow({
         <Popover open={replayOpen} onOpenChange={setReplayOpen}>
           <PopoverAnchor asChild>
             <button
-              onClick={() => watched ? setReplayOpen(true) : onFirstLog()}
+              onClick={() => watched ? setReplayOpen(true) : onLog(ep)}
               className={cn(
                 'h-7 w-7 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors cursor-pointer',
                 watched ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'
               )}
-              aria-label={watched ? 'Watched, click for options' : 'Log this episode'}
+              aria-label={watched ? `${label} watched, options` : `Log ${label}`}
             >
               {watched && <Check className="h-3.5 w-3.5" />}
             </button>
@@ -1562,14 +1377,14 @@ function EpisodeRow({
           <PopoverContent align="start" sideOffset={6} className="w-60 p-1">
             <button
               className="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-secondary transition-colors cursor-pointer"
-              onClick={() => { onReplayNow(); setReplayOpen(false) }}
+              onClick={handleReplayNow}
             >
               <p className="font-medium">Log again now</p>
               <p className="text-xs text-muted-foreground mt-0.5">Add another play at the current time</p>
             </button>
             <button
               className="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-secondary transition-colors cursor-pointer"
-              onClick={() => { onLog(); setReplayOpen(false) }}
+              onClick={() => { onLog(ep); setReplayOpen(false) }}
             >
               <p className="font-medium">Log again with a different date</p>
               <p className="text-xs text-muted-foreground mt-0.5">Choose a specific date and time</p>
@@ -1580,7 +1395,7 @@ function EpisodeRow({
                 {playsCount > 1 && (
                   <button
                     className="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-destructive/10 text-destructive transition-colors cursor-pointer"
-                    onClick={() => { onViewPlays(); setReplayOpen(false) }}
+                    onClick={() => { onViewPlays(ep); setReplayOpen(false) }}
                   >
                     <p className="font-medium">Remove a specific play</p>
                     <p className="text-xs text-destructive/70 mt-0.5">View all {playsCount} plays and remove one</p>
@@ -1588,7 +1403,7 @@ function EpisodeRow({
                 )}
                 <button
                   className="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-destructive/10 text-destructive transition-colors cursor-pointer"
-                  onClick={() => { onRemoveAllPlays(); setReplayOpen(false) }}
+                  onClick={handleRemovePlays}
                 >
                   <p className="font-medium">Remove all plays</p>
                   <p className="text-xs text-destructive/70 mt-0.5">Mark as unwatched and clear history</p>
@@ -1609,44 +1424,29 @@ function EpisodeRow({
             {ep.air_date && <span className="text-xs text-muted-foreground">{fmtDate(ep.air_date, 'MMM d, yyyy')}</span>}
             {ep.runtime && <span className="text-xs text-muted-foreground">{fmtRuntime(ep.runtime)}</span>}
             {ep.vote_average > 0 && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="flex items-center gap-1 text-xs text-muted-foreground cursor-default">
-                    <Star className="h-3 w-3 fill-muted-foreground/50 text-muted-foreground/50" />
-                    <SpoilerText blur={spoilerProtection.ratings}>
-                      {settings.ratingSystem === '5star'
-                        ? `${(ep.vote_average / 2).toFixed(1)}`
-                        : `${ep.vote_average.toFixed(1)}`}
-                    </SpoilerText>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="space-y-1">
-                  <p className="font-medium text-xs">TMDb community rating</p>
-                  <p className="text-xs opacity-70">
-                    {ep.vote_average.toFixed(1)} / 10{ep.vote_count ? ` (${ep.vote_count.toLocaleString()} votes)` : ''}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
+              <span className="text-xs text-muted-foreground">
+                <CommunityScore score={ep.vote_average} votes={ep.vote_count} starClassName="h-3 w-3 fill-muted-foreground/50 text-muted-foreground/50" />
+              </span>
             )}
             {watched && playsCount > 0 && (
               <span className="flex items-center gap-1 text-xs text-muted-foreground">
                 <Repeat2 className="h-3 w-3" />
                 {playsCount} {playsCount === 1 ? 'play' : 'plays'}
                 <button
-                  onClick={onViewAllPlays}
+                  onClick={() => navigate(`/log?mediaId=${encodeURIComponent(libId)}&episodeKey=${encodeURIComponent(epKey)}`)}
                   className="underline underline-offset-2 hover:text-foreground transition-colors cursor-pointer"
                 >
                   see all
                 </button>
               </span>
             )}
-            {entry && (
+            {inLibrary && (
               ratingOpen ? (
                 <span className="flex items-center gap-1">
                   <RatingInput
                     value={rating}
-                    onChange={(v) => { onRating(v); setRatingOpen(false) }}
-                    system={settings.ratingSystem as '10star' | '5star'}
+                    onChange={(v) => { void useStore.getState().setEpisodeRating(target, epKey, v); setRatingOpen(false) }}
+                    system={ratingSystem}
                     size="sm"
                   />
                   <button
@@ -1666,12 +1466,12 @@ function EpisodeRow({
                       ? 'text-warning hover:bg-warning/10'
                       : 'text-muted-foreground hover:text-foreground hover:bg-secondary'
                   )}
-                  aria-label="Rate this episode"
+                  aria-label={`Rate ${label}`}
                 >
                   <Star className={cn('h-3 w-3', rating != null && 'fill-warning')} />
                   {rating != null ? (
                     <SpoilerText blur={spoilerProtection.ratings}>
-                      {fmtRating(rating, settings.ratingSystem as '10star' | '5star')}
+                      {fmtRating(rating, ratingSystem)}
                     </SpoilerText>
                   ) : 'Rate'}
                 </button>
@@ -1685,173 +1485,86 @@ function EpisodeRow({
           )}
         </div>
 
-        <Popover open={listPickerOpen} onOpenChange={setListPickerOpen}>
-          <PopoverTrigger asChild>
-            <button
-              className={cn(
-                'flex-shrink-0 h-6 w-6 rounded flex items-center justify-center transition-colors cursor-pointer mt-0.5',
-                lists.some(l => l.itemIds.includes(episodeItemId))
-                  ? 'text-primary bg-primary/10'
-                  : 'text-muted-foreground hover:text-foreground hover:bg-secondary opacity-0 group-hover:opacity-100'
-              )}
-              aria-label="Add to list"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <List className="h-3.5 w-3.5" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 p-2" align="end" sideOffset={4}>
-            <p className="text-xs font-medium text-muted-foreground px-1 pb-1.5 border-b border-border/50 mb-1.5">Your Lists</p>
-            {lists.length === 0 && (
-              <p className="text-xs text-muted-foreground px-1 py-2">No lists yet. Create one below.</p>
+        <ListPicker itemId={`${libId}::${epKey}`} align="end">
+          <button
+            className={cn(
+              'flex-shrink-0 h-6 w-6 rounded flex items-center justify-center transition-colors cursor-pointer mt-0.5',
+              listed
+                ? 'text-primary bg-primary/10'
+                : 'text-muted-foreground hover:text-foreground hover:bg-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
             )}
-            <div className="space-y-0.5 mb-2">
-              {lists.map((lst) => {
-                const isSmart = !!lst.rules?.enabled
-                const inList = lst.itemIds.includes(episodeItemId)
-                return (
-                  <button
-                    key={lst.id}
-                    onClick={(e) => { e.stopPropagation(); if (!isSmart) onToggleList(lst.id) }}
-                    disabled={isSmart}
-                    title={isSmart ? 'Smart list - episodes cannot be added manually' : undefined}
-                    className={cn(
-                      'flex items-center gap-2 w-full px-2 py-1.5 rounded-md transition-colors text-left',
-                      isSmart ? 'cursor-not-allowed opacity-60' : 'hover:bg-secondary cursor-pointer'
-                    )}
-                  >
-                    <div className={cn('h-4 w-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors', inList ? 'bg-primary border-primary' : 'border-border')}>
-                      {inList && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                    </div>
-                    <span className="text-sm truncate flex-1">{lst.name}</span>
-                    {isSmart && <Zap className="h-2.5 w-2.5 text-primary flex-shrink-0" />}
-                  </button>
-                )
-              })}
-            </div>
-            <div className="border-t border-border/50 pt-2">
-              <p className="text-xs text-muted-foreground px-1 mb-1.5">Create new list</p>
-              <div className="flex gap-1.5">
-                <Input
-                  value={newEpListName}
-                  onChange={(e) => setNewEpListName(e.target.value)}
-                  placeholder="List name..."
-                  className="h-7 text-xs"
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    e.stopPropagation()
-                    if (e.key === 'Enter' && newEpListName.trim()) {
-                      onCreateAndAddList(newEpListName.trim())
-                      setNewEpListName('')
-                      setListPickerOpen(false)
-                    }
-                  }}
-                />
-                <Button
-                  size="sm"
-                  className="h-7 px-2 text-xs flex-shrink-0"
-                  disabled={!newEpListName.trim()}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (!newEpListName.trim()) return
-                    onCreateAndAddList(newEpListName.trim())
-                    setNewEpListName('')
-                    setListPickerOpen(false)
-                  }}
-                >
-                  Create
-                </Button>
-              </div>
-            </div>
-          </PopoverContent>
-        </Popover>
+            aria-label={`Add ${label} to a list`}
+          >
+            <List className="h-3.5 w-3.5" />
+          </button>
+        </ListPicker>
       </div>
     </div>
   )
-}
+})
 
 function HistoryRow({ entry, title, ratingSystem, timeFormat, displayRating, onEdit, onDelete }: {
   entry: WatchHistoryEntry
   title: string
-  ratingSystem: string
-  timeFormat: '12h' | '24h'
+  ratingSystem: RatingSystem
+  timeFormat: TimeFormat
   displayRating?: number | null
   onEdit: () => void
   onDelete: () => void
 }) {
-  const [confirmDel, setConfirmDel] = useState(false)
   return (
-    <>
-      <div
-        className="flex items-start gap-3 p-3 rounded-lg bg-background border border-border/40 transition-colors"
-      >
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p className="text-sm font-medium">{entry.episodeTitle ?? title}</p>
-            {entry.isRewatch && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">
-                <Repeat2 className="h-2.5 w-2.5" />
-                Rewatch
-              </span>
-            )}
-          </div>
-          {entry.note && (
-            <p className="text-xs text-muted-foreground mt-0.5 italic line-clamp-3 whitespace-pre-wrap">"{entry.note}"</p>
-          )}
-          {entry.tags && entry.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-1">
-              {entry.tags.map((tag) => (
-                <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">{tag}</span>
-              ))}
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground mt-1">
-            {fmtDate(entry.watchedAtDT, 'EEE, MMM d, yyyy')} at {fmtDate(entry.watchedAtDT, timeFormat === '24h' ? 'HH:mm' : 'h:mm a')}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {displayRating != null && (
-            <span className="flex items-center gap-0.5 text-xs text-warning font-medium">
-              <Star className="h-3 w-3 fill-warning" />
-              {fmtRating(displayRating, ratingSystem as '10star' | '5star')}
+    <div className="flex items-start gap-3 p-3 rounded-lg bg-background border border-border/40 transition-colors">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <p className="text-sm font-medium">{entry.episodeTitle ?? title}</p>
+          {entry.isRewatch && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">
+              <Repeat2 className="h-2.5 w-2.5" />
+              Rewatch
             </span>
           )}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={onEdit}
-            aria-label={`Edit this play of ${entry.episodeTitle ?? title}`}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className="text-muted-foreground hover:text-destructive"
-            onClick={() => setConfirmDel(true)}
-            aria-label="Remove play"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
         </div>
+        {entry.note && (
+          <p className="text-xs text-muted-foreground mt-0.5 italic line-clamp-3 whitespace-pre-wrap">"{entry.note}"</p>
+        )}
+        {entry.tags && entry.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1 mt-1">
+            {entry.tags.map((tag) => (
+              <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">{tag}</span>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground mt-1">
+          {fmtDate(entry.watchedAtDT, 'EEE, MMM d, yyyy')} at {fmtDate(entry.watchedAtDT, timePattern(timeFormat))}
+        </p>
       </div>
-
-      <Dialog open={confirmDel} onOpenChange={(open) => { if (!open) setConfirmDel(false) }}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Remove this play?</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This play of <span className="font-medium text-foreground">{entry.episodeTitle ?? title}</span> will be permanently removed from your watch history.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setConfirmDel(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => { onDelete(); setConfirmDel(false) }}>Remove</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+      <div className="flex items-center gap-2 flex-shrink-0">
+        {displayRating != null && (
+          <span className="flex items-center gap-0.5 text-xs text-warning font-medium">
+            <Star className="h-3 w-3 fill-warning" />
+            {fmtRating(displayRating, ratingSystem)}
+          </span>
+        )}
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="text-muted-foreground hover:text-foreground"
+          onClick={onEdit}
+          aria-label={`Edit this play of ${entry.episodeTitle ?? title}`}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="text-muted-foreground hover:text-destructive"
+          onClick={onDelete}
+          aria-label={`Remove this play of ${entry.episodeTitle ?? title}`}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -1859,13 +1572,12 @@ function SpecificPlayRow({ play, index, total, ratingSystem, timeFormat, episode
   play: WatchHistoryEntry
   index: number
   total: number
-  ratingSystem: string
-  timeFormat: '12h' | '24h'
+  ratingSystem: RatingSystem
+  timeFormat: TimeFormat
   episodeRating?: number | null
   onRemove: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
-  const timeFmt = timeFormat === '24h' ? 'HH:mm' : 'h:mm a'
 
   return (
     <div className={cn(
@@ -1891,7 +1603,7 @@ function SpecificPlayRow({ play, index, total, ratingSystem, timeFormat, episode
                 {fmtDate(play.watchedAtDT, 'EEEE, MMMM d, yyyy')}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {fmtDate(play.watchedAtDT, timeFmt)}
+                {fmtDate(play.watchedAtDT, timePattern(timeFormat))}
                 <span className="mx-1.5 opacity-40">-</span>
                 {fmtRelative(play.watchedAtDT)}
               </p>
@@ -1901,7 +1613,7 @@ function SpecificPlayRow({ play, index, total, ratingSystem, timeFormat, episode
             {episodeRating != null && (
               <span className="inline-flex items-center gap-1 text-xs text-warning font-medium">
                 <Star className="h-3 w-3 fill-warning" />
-                {fmtRating(episodeRating, ratingSystem as '10star' | '5star')}
+                {fmtRating(episodeRating, ratingSystem)}
               </span>
             )}
 
