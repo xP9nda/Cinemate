@@ -127,6 +127,8 @@ Enter your TMDb API key in Settings on first launch.
 | `npm run dev`        | Start the dev server and launch Electron             |
 | `npm run build`      | Type-check and build the production bundle into `out/` |
 | `npm run preview`    | Preview the production build                          |
+| `npm run typecheck`  | Type-check only                                      |
+| `npm test`           | Run the unit tests (show status, rewatches, stats, smart lists, imports) |
 | `npm run dist`       | Build and package installers into `dist/`            |
 | `npm run dist:win`   | Build and package the Windows installer + portable exe (no publish) |
 | `npm run publish:win`| Build, package, and publish a release to GitHub (used by CI) |
@@ -154,7 +156,7 @@ src/
     components/
       ui/           Radix UI + Tailwind primitives (Button, Dialog, etc.)
       layout/       TitleBar, Sidebar, Layout
-      shared/       PosterCard, RatingInput, LogEntryModal, MediaEditSheet
+      shared/       MediaCard, PosterGrid, RatingInput, LogEntryModal, MediaEditSheet, ConfirmDialog
     views/          One file per route (Home, Search, Detail, Library, Stats, etc.)
 .github/workflows/ CI: release.yml builds + publishes on a version tag
 build/            NSIS installer customizations (installer.nsh)
@@ -203,7 +205,7 @@ The workflow builds on `windows-latest` and runs `npm run publish:win`, which up
 
 1. Fork the repo and create a feature branch off `main`.
 2. Make your change; keep new code consistent with the surrounding style (naming, idioms, comment density).
-3. Run `npm run build` to confirm the type-check and build pass.
+3. Run `npm test` and `npm run build` to confirm the tests, type-check and build pass.
 4. Open a pull request with a clear description of the change and the reasoning behind it.
 
 Bug reports and feature requests are welcome via the [issue tracker](https://github.com/xP9nda/Cinemate/issues).

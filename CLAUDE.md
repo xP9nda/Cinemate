@@ -16,7 +16,8 @@ Personal movie & TV tracking app built with Electron + React + Tailwind CSS.
 ## Commands
 ```bash
 npm run dev      # Start dev server + Electron
-npm run build    # Build for production
+npm run build    # Type-check and build for production
+npm test         # Unit tests (vitest, next to the code as *.test.ts)
 npm run dist     # Package as installer
 ```
 
@@ -37,7 +38,7 @@ src/
     components/
       ui/           Radix UI + Tailwind primitives (Button, Dialog, etc.)
       layout/       TitleBar, Sidebar, Layout
-      shared/       PosterCard, RatingInput, LogEntryModal, MediaEditSheet
+      shared/       MediaCard, PosterGrid, RatingInput, LogEntryModal, MediaEditSheet, ConfirmDialog
     views/          One file per route (Home, Search, Detail, Library, ...)
 ```
 
