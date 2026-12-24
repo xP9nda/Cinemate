@@ -1,5 +1,4 @@
 import { useState, useEffect, type FormEvent } from 'react'
-import { useStore } from '../../lib/store'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Textarea } from '../ui/textarea'
@@ -28,8 +27,6 @@ export function ListFormModal({
   initialDescription = '',
   initialRules,
 }: ListFormModalProps) {
-  const ratingSystem = useStore((s) => s.settings.ratingSystem)
-  const ratingMax = ratingSystem === '5star' ? 5 : 10
   const [name, setName] = useState(initialName)
   const [description, setDescription] = useState(initialDescription)
   const [rules, setRules] = useState<ListRules>(initialRules ?? emptyRules())
@@ -50,7 +47,7 @@ export function ListFormModal({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-w-xl">
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
@@ -81,7 +78,7 @@ export function ListFormModal({
               rows={3}
             />
           </div>
-          <RuleEditor value={rules} onChange={setRules} ratingMax={ratingMax} />
+          <RuleEditor value={rules} onChange={setRules} />
           <DialogFooter className="gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!name.trim()}>Save</Button>

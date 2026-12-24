@@ -1,10 +1,12 @@
-import { parseImportDate } from './utils'
+import { playsOf } from './plays'
+import { parseImportDate, uid } from './utils'
 import type {
   EpisodeProgress,
   LibraryEntry,
   ListRule,
   ListRules,
   ListScope,
+  RatingSystem,
   RuleField,
   RuleOperator,
   WatchHistoryEntry,
@@ -34,6 +36,9 @@ export function normalizeScope(raw: unknown): ListScope {
 
 function getYear(value: string | number | null | undefined): number | null {
   if (value == null || value === '') return null
+  // The text already names the year. Only the days around New Year can land in a
+  // different one in local time, so only those need (much slower) date parsing.
+  if (typeof value === 'string' && /^\d{4}-(?!01-01|12-31)\d\d-\d\d/.test(value)) return Number(value.slice(0, 4))
   const t = typeof value === 'number' ? value : parseImportDate(value)
   if (!Number.isFinite(t)) return null
   const y = new Date(t).getFullYear()
@@ -169,16 +174,9 @@ export function evaluateRule(
     }
 
     case 'loggedYear': {
-      const relevant = ep
-        ? history.filter((h) => h.mediaId === entry.id && h.episodeKey === ep.key)
-        : history.filter((h) => h.mediaId === entry.id)
-      const years = Array.from(
-        new Set(
-          relevant
-            .map((h) => getYear(h.watchedAt))
-            .filter((y): y is number => y != null)
-        )
-      )
+      const years = playsOf(history, ep ? `${entry.id}::${ep.key}` : entry.id)
+        .map((h) => getYear(h.watchedAt))
+        .filter((y): y is number => y != null)
       return compareYears(years, op, v, v2, rule.values)
     }
 
@@ -210,8 +208,8 @@ export function evaluateRule(
       // per-episode entries here makes `playCount >= 2` falsely match any
       // show with two or more logged episodes.
       const count = ep
-        ? history.filter((h) => h.mediaId === entry.id && h.episodeKey === ep.key).length
-        : history.filter((h) => h.mediaId === entry.id && !h.episodeKey).length
+        ? playsOf(history, `${entry.id}::${ep.key}`).length
+        : playsOf(history, entry.id).filter((h) => !h.episodeKey).length
       if (op === 'is_set') return count > 0
       if (op === 'is_not_set') return count === 0
       return compareNumeric(count, op, v, v2)
@@ -229,8 +227,8 @@ export function matchesRules(
   ep?: EpisodeContext
 ): boolean {
   if (!rules || !rules.enabled || rules.rules.length === 0) return false
-  const results = rules.rules.map((r) => evaluateRule(entry, history, r, ep))
-  return rules.combinator === 'all' ? results.every(Boolean) : results.some(Boolean)
+  const matches = (r: ListRule): boolean => evaluateRule(entry, history, r, ep)
+  return rules.combinator === 'all' ? rules.rules.every(matches) : rules.rules.some(matches)
 }
 
 export function computeRuleItemIds(
@@ -252,9 +250,13 @@ export function computeRuleItemIds(
     }
     if (scope.episodes && entry.mediaType !== 'movie') {
       const progress = entry.tvProgress ?? {}
-      const keys = new Set<string>(Object.keys(progress))
-      for (const h of history) {
-        if (h.mediaId === entry.id && h.episodeKey) keys.add(h.episodeKey)
+      const keys = new Set<string>()
+      for (const [key, p] of Object.entries(progress)) {
+        // A record can hold nothing but a runtime; that episode was never logged.
+        if (p.watchedAt || p.rating != null || p.note) keys.add(key)
+      }
+      for (const h of playsOf(history, entry.id)) {
+        if (h.episodeKey) keys.add(h.episodeKey)
       }
       for (const key of keys) {
         const ctx: EpisodeContext = { key, progress: progress[key] ?? null }
@@ -307,7 +309,7 @@ export const FIELD_META: Record<RuleField, FieldMeta> = {
     selectOptions: [
       { value: 'watched', label: 'Watched' },
       { value: 'watchlist', label: 'Watchlist' },
-      { value: 'in_progress', label: 'In progress' },
+      { value: 'in_progress', label: 'In Progress' },
       { value: 'dropped', label: 'Dropped' },
     ],
   },
@@ -374,12 +376,12 @@ export const OPERATOR_LABEL: Record<RuleOperator, string> = {
   is_false: 'no',
 }
 
-export function defaultRule(): ListRule {
+export function defaultRule(ratingSystem: RatingSystem): ListRule {
   return {
-    id: Math.random().toString(36).slice(2, 10),
+    id: uid(),
     field: 'userRating',
     operator: 'gte',
-    value: 8,
+    value: ratingSystem === '5star' ? 4 : 8,
   }
 }
 

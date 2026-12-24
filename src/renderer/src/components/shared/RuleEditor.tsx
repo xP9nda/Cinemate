@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Film, Plus, Trash2, Tv, Zap } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -27,14 +27,9 @@ import type {
 interface RuleEditorProps {
   value: ListRules
   onChange: (next: ListRules) => void
-  ratingMax: number
 }
 
 const FIELD_KEYS = Object.keys(FIELD_META) as RuleField[]
-
-function genId(): string {
-  return Math.random().toString(36).slice(2, 10)
-}
 
 function operatorWantsValue(op: RuleOperator): boolean {
   return op !== 'is_set' && op !== 'is_not_set' && op !== 'is_true' && op !== 'is_false'
@@ -48,8 +43,10 @@ function operatorIsMulti(op: RuleOperator): boolean {
   return op === 'in' || op === 'not_in'
 }
 
-export function RuleEditor({ value, onChange, ratingMax }: RuleEditorProps) {
+export function RuleEditor({ value, onChange }: RuleEditorProps) {
   const apiKey = useStore((s) => s.settings.apiKey)
+  const ratingSystem = useStore((s) => s.settings.ratingSystem)
+  const ratingMax = ratingSystem === '5star' ? 5 : 10
   const [genres, setGenres] = useState<TMDbGenre[]>([])
 
   useEffect(() => {
@@ -113,14 +110,14 @@ export function RuleEditor({ value, onChange, ratingMax }: RuleEditorProps) {
   }
 
   const addRule = (): void => {
-    update({ rules: [...value.rules, { ...defaultRule(), id: genId() }] })
+    update({ rules: [...value.rules, defaultRule(ratingSystem)] })
   }
 
   const removeRule = (id: string): void => {
     update({ rules: value.rules.filter((r) => r.id !== id) })
   }
 
-  const ratingStep = useMemo(() => (ratingMax === 5 ? 0.5 : 1), [ratingMax])
+  const ratingStep = ratingMax === 5 ? 0.5 : 1
   const currentYear = new Date().getFullYear()
 
   return (
@@ -207,13 +204,14 @@ function CombinatorToggle({
         <button
           key={c}
           type="button"
+          aria-pressed={value === c}
           onClick={() => onChange(c)}
           className={
             'px-2 py-0.5 text-xs cursor-pointer transition-colors ' +
             (value === c ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary')
           }
         >
-          {c === 'all' ? 'all' : 'any'}
+          {c}
         </button>
       ))}
     </div>
@@ -246,6 +244,7 @@ function ScopePicker({
             key={o.key}
             type="button"
             title={o.hint}
+            aria-pressed={active}
             onClick={() => toggle(o.key)}
             className={
               'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs cursor-pointer transition-colors ' +
@@ -285,7 +284,7 @@ function RuleRow({ rule, genres, ratingMax, ratingStep, currentYear, onChange, o
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-card border border-border/40 p-1.5">
       <Select value={rule.field} onValueChange={(v) => onChange({ field: v as RuleField })}>
-        <SelectTrigger className="h-7 w-32 text-xs">
+        <SelectTrigger aria-label="Rule field" className="h-7 w-32 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -298,7 +297,7 @@ function RuleRow({ rule, genres, ratingMax, ratingStep, currentYear, onChange, o
       </Select>
 
       <Select value={rule.operator} onValueChange={(v) => onChange({ operator: v as RuleOperator })}>
-        <SelectTrigger className="h-7 w-24 text-xs">
+        <SelectTrigger aria-label="Rule condition" className="h-7 w-24 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -387,7 +386,7 @@ function ValueInput({ rule, genres, ratingMax, ratingStep, currentYear, which, o
   if (meta.valueKind === 'select') {
     return (
       <Select value={stringValue} onValueChange={(v) => onChange(which === 'value' ? { value: v } : { value2: Number(v) })}>
-        <SelectTrigger className="h-7 w-28 text-xs">
+        <SelectTrigger aria-label={meta.label} className="h-7 w-28 text-xs">
           <SelectValue placeholder="value" />
         </SelectTrigger>
         <SelectContent>
@@ -409,6 +408,7 @@ function ValueInput({ rule, genres, ratingMax, ratingStep, currentYear, which, o
           value={stringValue}
           onChange={(e) => commitNumber(e.target.value)}
           placeholder="genre id"
+          aria-label={meta.label}
           className="h-7 w-24 text-xs"
         />
       )
@@ -418,7 +418,7 @@ function ValueInput({ rule, genres, ratingMax, ratingStep, currentYear, which, o
         value={stringValue}
         onValueChange={(v) => onChange(which === 'value' ? { value: Number(v) } : { value2: Number(v) })}
       >
-        <SelectTrigger className="h-7 w-32 text-xs">
+        <SelectTrigger aria-label={meta.label} className="h-7 w-32 text-xs">
           <SelectValue placeholder="Genre" />
         </SelectTrigger>
         <SelectContent>
@@ -443,6 +443,7 @@ function ValueInput({ rule, genres, ratingMax, ratingStep, currentYear, which, o
         onChange={(e) => commitNumber(e.target.value)}
         className="h-7 w-20 text-xs"
         placeholder="rating"
+        aria-label={meta.label}
       />
     )
   }
@@ -458,6 +459,7 @@ function ValueInput({ rule, genres, ratingMax, ratingStep, currentYear, which, o
         onChange={(e) => commitNumber(e.target.value)}
         className="h-7 w-20 text-xs"
         placeholder="year"
+        aria-label={meta.label}
       />
     )
   }
@@ -471,6 +473,7 @@ function ValueInput({ rule, genres, ratingMax, ratingStep, currentYear, which, o
         onChange={(e) => commitNumber(e.target.value)}
         className="h-7 w-20 text-xs"
         placeholder="0"
+        aria-label={meta.label}
       />
     )
   }
@@ -490,75 +493,55 @@ function MultiValueEditor({
   const meta = FIELD_META[rule.field]
   const values = rule.values ?? []
 
-  const toggle = (raw: string): void => {
-    const next = values.includes(raw) ? values.filter((v) => v !== raw) : [...values, raw]
-    onChange({ values: next })
+  const options = meta.valueKind === 'genre'
+    ? genres.map((g) => ({ value: String(g.id), label: g.name }))
+    : (meta.selectOptions ?? [])
+  if (options.length === 0) {
+    return <NumberListInput values={values} onChange={(next) => onChange({ values: next })} />
   }
 
-  if (meta.valueKind === 'select' && meta.selectOptions) {
-    return (
-      <div className="flex items-center gap-1 flex-wrap">
-        {meta.selectOptions.map((o) => {
-          const active = values.includes(o.value)
-          return (
-            <button
-              key={o.value}
-              type="button"
-              onClick={() => toggle(o.value)}
-              className={
-                'text-[10px] px-1.5 py-0.5 rounded-full border cursor-pointer transition-colors ' +
-                (active
-                  ? 'bg-primary text-primary-foreground border-primary'
-                  : 'border-border hover:bg-secondary')
-              }
-            >
-              {o.label}
-            </button>
-          )
-        })}
-      </div>
-    )
-  }
+  const chosen = values.map(String)
+  return (
+    <div className="flex items-center gap-1 flex-wrap max-w-[18rem]">
+      {options.map((o) => {
+        const active = chosen.includes(o.value)
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange({ values: active ? chosen.filter((v) => v !== o.value) : [...chosen, o.value] })}
+            className={
+              'text-[10px] px-1.5 py-0.5 rounded-full border cursor-pointer transition-colors ' +
+              (active
+                ? 'bg-primary text-primary-foreground border-primary'
+                : 'border-border hover:bg-secondary')
+            }
+          >
+            {o.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
-  if (meta.valueKind === 'genre' && genres.length > 0) {
-    return (
-      <div className="flex items-center gap-1 flex-wrap max-w-[18rem]">
-        {genres.map((g) => {
-          const active = values.map(String).includes(String(g.id))
-          return (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => toggle(String(g.id))}
-              className={
-                'text-[10px] px-1.5 py-0.5 rounded-full border cursor-pointer transition-colors ' +
-                (active
-                  ? 'bg-primary text-primary-foreground border-primary'
-                  : 'border-border hover:bg-secondary')
-              }
-            >
-              {g.name}
-            </button>
-          )
-        })}
-      </div>
-    )
-  }
-
-  // Fallback for year multi: comma-separated input
+/**
+ * Genre ids separated by commas, for when TMDb's genre names can't be loaded. Keeps
+ * the text as typed: writing it again from the numbers would eat every comma.
+ */
+function NumberListInput({ values, onChange }: { values: Array<string | number>; onChange: (next: number[]) => void }) {
+  const [text, setText] = useState(values.join(', '))
   return (
     <Input
       type="text"
-      value={values.join(', ')}
+      value={text}
       onChange={(e) => {
-        const parts = e.target.value
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-        const nums = parts.map((p) => Number(p)).filter((n) => Number.isFinite(n))
-        onChange({ values: nums })
+        setText(e.target.value)
+        onChange(e.target.value.split(',').filter((s) => s.trim()).map(Number).filter(Number.isFinite))
       }}
-      placeholder="e.g. 2023, 2024"
+      placeholder="genre ids, e.g. 28, 12"
+      aria-label="Genre ids"
       className="h-7 w-40 text-xs"
     />
   )
