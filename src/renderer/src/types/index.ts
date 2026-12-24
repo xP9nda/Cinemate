@@ -218,6 +218,12 @@ export interface TMDbSearchResult {
   origin_country?: string[]
 }
 
+/** A film series. TMDb calls it a collection, but here that is what the user owns. */
+export interface TMDbSeries {
+  name: string
+  parts: TMDbSearchResult[]
+}
+
 export interface TMDbPerson {
   id: number
   name: string

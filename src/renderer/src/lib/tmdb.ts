@@ -1,8 +1,9 @@
 import { getCache, setCache } from './db'
+import { inReleaseOrder } from './releases'
 import { mapLimit } from './utils'
 import type {
   TMDbMovie, TMDbTV, TMDbSeason, TMDbSearchResult, TMDbRelease, TMDbWatch,
-  TMDbGenre, TMDbPerson, TMDbPersonDetails
+  TMDbSeries, TMDbGenre, TMDbPerson, TMDbPersonDetails
 } from '../types'
 
 const BASE = 'https://api.themoviedb.org/3'
@@ -258,6 +259,12 @@ export async function getRegularSeasons(tv: Pick<TMDbTV, 'id' | 'seasons'>): Pro
     throw err
   }))
   return seasons.filter((s): s is TMDbSeason => s != null)
+}
+
+/** A film series with its films in the order they came out. */
+export async function getSeries(id: number): Promise<TMDbSeries> {
+  return apiFetch(`/collection/${id}`, {}, TTL.detail,
+    ({ name, parts }: TMDbSeries) => ({ name, parts: inReleaseOrder(parts) }))
 }
 
 export async function getPerson(id: number): Promise<TMDbPersonDetails> {

@@ -484,6 +484,7 @@ function labelForCacheEntry(
   if (season) return { label: showNames.get(season[1]) ?? `Show ${season[1]}`, sublabel: `Season ${season[2]}` }
 
   if (path.startsWith('/movie/')) return { label: String(d.title ?? path), sublabel: 'Movie' }
+  if (path.startsWith('/collection/')) return { label: String(d.name ?? path), sublabel: 'Film series' }
   if (path.startsWith('/tv/')) return { label: String(d.name ?? path), sublabel: 'TV Show' }
   if (path.startsWith('/person/')) return { label: String(d.name ?? path), sublabel: 'Person' }
   if (path.startsWith('/genre/')) return { label: path.includes('movie') ? 'Movie Genres' : 'TV Genres' }

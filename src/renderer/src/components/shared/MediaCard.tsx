@@ -140,8 +140,10 @@ export const MediaCard = memo(function MediaCard({
   }
 
   const handleClick = () => {
-    if (justClosedModal.current) return
-    navigate(`/detail/${mediaType}/${id}`, { state: { backLabel } })
+    const path = `/detail/${mediaType}/${id}`
+    // A film series also has a card for the page it is on; opening that again would only clog Back.
+    if (justClosedModal.current || window.location.hash === `#${path}`) return
+    navigate(path, { state: { backLabel } })
   }
 
   return (

@@ -13,9 +13,10 @@ import { keyCrewGroups, type CrewGroup } from '../lib/credits'
 import { catalogFromSeasons, type MediaTarget } from '../lib/mediaActions'
 import { averageRuntime, isRewatching, playMinutes, showRuntime, watchedOf } from '../lib/mediaStats'
 import { isEpisodeRewatch, latestEpisodePlays, playsOf } from '../lib/plays'
+import { upcomingRelease } from '../lib/releases'
 import {
   cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, mediaLabel,
-  releaseYear, statusLabel, fmtRating, fmtRelative, parseImportDate, effectiveRating, timePattern
+  releaseYear, statusLabel, fmtRating, fmtRelative, effectiveRating, timePattern
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Badge } from '../components/ui/badge'
@@ -26,6 +27,8 @@ import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { TabButtons } from '../components/shared/TabButtons'
 import { CastRow, type CastMember } from '../components/shared/CastRow'
 import { ExternalLinks } from '../components/shared/ExternalLinks'
+import { AgeRating, ReleaseFacts } from '../components/shared/ReleaseFacts'
+import { FilmSeries } from '../components/shared/FilmSeries'
 import { SpoilerText } from '../components/shared/SpoilerText'
 import { MediaCard } from '../components/shared/MediaCard'
 import { WhereToWatch } from '../components/shared/WhereToWatch'
@@ -220,13 +223,16 @@ export function Detail() {
   const backdrop = backdropUrl(movie?.backdrop_path ?? tv?.backdrop_path, 'w1280')
   const poster = posterUrl(movie?.poster_path ?? tv?.poster_path, 'w500')
   const title = movie?.title ?? tv?.name ?? ''
+  const tagline = movie?.tagline ?? tv?.tagline
   const overview = movie?.overview ?? tv?.overview ?? ''
+  const blurOverview = settings.spoilerProtection.mediaDescriptions && (!entry || entry.status === 'watchlist')
   const voteAvg = movie?.vote_average ?? tv?.vote_average ?? 0
   const genres = movie?.genres ?? tv?.genres ?? []
   const year = releaseYear(movie?.release_date ?? tv?.first_air_date)
   const releaseDate = movie?.release_date ?? tv?.first_air_date
   const runtime = movie?.runtime
   const status = movie?.status ?? tv?.status
+  const upcoming = movie && upcomingRelease(movie)
 
   const externalIds = movie?.external_ids ?? tv?.external_ids
   const imdbId = movie?.imdb_id ?? externalIds?.imdb_id
@@ -363,7 +369,8 @@ export function Detail() {
   const episodePlays = playsEpisode ? playsOf(watchHistory, `${libId}::${epKeyOf(playsEpisode)}`) : []
 
   return (
-    <ScrollArea className="h-full">
+    // Keyed: a title still in memory would otherwise open as far down as the last one was scrolled.
+    <ScrollArea key={(movie ?? tv)?.id} className="h-full">
       <div className="view-container min-w-0">
         {/* Hero */}
         <div className="relative h-72 overflow-hidden w-full">
@@ -401,7 +408,13 @@ export function Detail() {
                 {status && <Badge variant="outline" className="bg-muted/50">{status}</Badge>}
               </div>
               <h1 className="font-serif text-2xl sm:text-3xl font-normal text-foreground break-words">{title}</h1>
+              {tagline && (
+                <p className="mt-1 text-sm italic text-muted-foreground break-words">
+                  <SpoilerText blur={blurOverview}>{tagline}</SpoilerText>
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-muted-foreground">
+                <AgeRating rating={(movie ?? tv)?.age_rating} />
                 {year && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -447,10 +460,11 @@ export function Detail() {
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {genres.map((g) => <Badge key={g.id} variant="outline" className="text-xs">{g.name}</Badge>)}
               </div>
-              {/* Overview - sits directly below the genres */}
+              <ReleaseFacts movie={movie} tv={tv} />
+              {/* Overview */}
               <div className="mt-4">
                 <SpoilerText
-                  blur={settings.spoilerProtection.mediaDescriptions && (!entry || entry.status === 'watchlist')}
+                  blur={blurOverview}
                   className="text-sm text-muted-foreground leading-relaxed break-words"
                 >
                   {overview || 'No overview available.'}
@@ -562,9 +576,9 @@ export function Detail() {
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-              {movie?.release_date && parseImportDate(movie.release_date) > Date.now() && (
+              {upcoming && (
                 <p className="w-full text-xs text-warning mt-1">
-                  Not yet released - you can still log it in advance.
+                  {upcoming}. You can still log it in advance.
                 </p>
               )}
             </div>
@@ -867,6 +881,8 @@ export function Detail() {
               )}
             </section>
           )}
+
+          {movie?.belongs_to_collection && <FilmSeries movie={movie} series={movie.belongs_to_collection} />}
 
           {/* Recommendations */}
           {recommendations.length > 0 && (
