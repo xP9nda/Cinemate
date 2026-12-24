@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useParams, useNavigate, useLocation } from 'react-router-dom'
+import { useParams, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
 import {
   ArrowLeft, Star, Clock, Calendar, Tv, Bookmark, Plus, Check, Clapperboard,
   ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, X, Ban, Zap,
@@ -114,6 +114,7 @@ export function Detail() {
   const rawBack = locationState?.backLabel
   const backLabel = rawBack ? `Back to ${rawBack}` : 'Back'
   const scrollToEpisode = locationState?.scrollToEpisode
+  const goingBack = useNavigationType() === 'POP'
   const mediaType = type as MediaType
   const tmdbId = Number(id)
   const libId = `${mediaType}:${tmdbId}`
@@ -215,6 +216,7 @@ export function Detail() {
       next.add(season)
       return next
     })
+    if (goingBack) return   // to where the page was, see Layout
     const epKey = `${season}:${episode}`
     const timer = setTimeout(() => {
       const el = document.querySelector(`[data-ep-key="${epKey}"]`)
