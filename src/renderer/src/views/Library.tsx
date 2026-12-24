@@ -18,6 +18,7 @@ import { MediaEditSheet } from '../components/shared/MediaEditSheet'
 import { MediaCard } from '../components/shared/MediaCard'
 import { PosterGrid } from '../components/shared/PosterGrid'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
+import { PickDialog } from '../components/shared/PickDialog'
 import { ContinueWatchingCard } from '../components/shared/ContinueWatchingCard'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { SortDirection, type SortDir } from '../components/shared/SortDirection'
@@ -265,6 +266,7 @@ export function Library() {
                 </Button>
               </>
             )}
+            {tab === 'watchlist' && counts.watchlist > 0 && <PickDialog backLabel="Library" />}
           </div>
         </div>
 

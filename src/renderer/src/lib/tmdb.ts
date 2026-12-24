@@ -110,6 +110,12 @@ function apiFetch<T>(path: string, params: Params = {}, ttl?: number, convert?: 
   return request
 }
 
+/** Resolves once the requests under way are answered, with the ones that follow from them. */
+export async function requestsDone(): Promise<void> {
+  // shortcut: 3 rounds, for a season, its show and the next season; more when a page asks for more in a row
+  for (let round = 0; round < 3; round++) await Promise.allSettled(inFlight.values())
+}
+
 async function fetchFresh<T>(cacheKey: string, path: string, params: Params, ttl?: number, convert?: (answer: never) => T): Promise<T> {
   if (!_apiKey) throw new TMDbError(401, 'No API key configured. Please add your TMDb API key in Settings.')
 
@@ -276,6 +282,12 @@ export async function getPerson(id: number): Promise<TMDbPersonDetails> {
 // Trending & Discovery
 export async function getTrending(type: 'movie' | 'tv' | 'all' = 'all', window: 'day' | 'week' = 'week'): Promise<{ results: TMDbSearchResult[] }> {
   return apiFetch(`/trending/${type}/${window}`, {}, TTL.search)
+}
+
+/** What TMDb recommends to people who liked this title. Without the descriptions, as every start reads all of these. */
+export async function getRecommendations(type: 'movie' | 'tv', id: number): Promise<TMDbSearchResult[]> {
+  return apiFetch(`/${type}/${id}/recommendations`, {}, TTL.detail,
+    ({ results }: { results: Array<TMDbSearchResult & { overview: string }> }) => results.map(({ overview: _, ...item }) => item))
 }
 
 export async function discoverMovies(params: Record<string, string | number>, page = 1): Promise<{ results: TMDbSearchResult[]; total_pages: number }> {

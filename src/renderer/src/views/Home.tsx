@@ -9,6 +9,8 @@ import { episodesSeen } from '../lib/plays'
 import { MediaCard, MediaCardSkeleton } from '../components/shared/MediaCard'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { ContinueWatchingCard } from '../components/shared/ContinueWatchingCard'
+import { ForYouRow } from '../components/shared/ForYouRow'
+import { PickDialog } from '../components/shared/PickDialog'
 import { Button } from '../components/ui/button'
 import { ScrollArea } from '../components/ui/scroll-area'
 import type { TMDbSearchResult } from '../types'
@@ -134,9 +136,11 @@ export function Home() {
           </Section>
         )}
 
+        <ForYouRow />
+
         {/* Watchlist */}
         {watchlist.length > 0 && (
-          <Section title="Your Watchlist" icon={<Bookmark className="h-4 w-4" />} onMore={() => navigate('/library?tab=watchlist')}>
+          <Section title="Your Watchlist" icon={<Bookmark className="h-4 w-4" />} action={<PickDialog backLabel="Home" />} onMore={() => navigate('/library?tab=watchlist')}>
             <ScrollableRow>
               {watchlist.map((entry) => (
                 <MediaCard key={entry.id} entry={entry} backLabel="Home" width={160} />
@@ -208,9 +212,10 @@ export function Home() {
   )
 }
 
-function Section({ title, icon, onMore, children }: {
+function Section({ title, icon, action, onMore, children }: {
   title: string
   icon: React.ReactNode
+  action?: React.ReactNode
   onMore?: () => void
   children: React.ReactNode
 }) {
@@ -221,6 +226,7 @@ function Section({ title, icon, onMore, children }: {
           <span className="text-primary">{icon}</span>
           <h2 className="font-semibold text-base">{title}</h2>
         </div>
+        {action && <div className="ml-auto">{action}</div>}
         {onMore && (
           <Button variant="ghost" size="sm" className="gap-1 text-xs" onClick={onMore}>
             See all <ArrowRight className="h-3 w-3" />

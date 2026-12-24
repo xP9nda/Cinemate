@@ -482,6 +482,9 @@ function labelForCacheEntry(
     return { label: `"${String(params.query ?? '')}"`, sublabel: `${typeLabel}${page > 1 ? `, page ${page}` : ''}` }
   }
 
+  const [, type, id] = path.match(/^\/(movie|tv)\/(\d+)\/recommendations$/) ?? []
+  if (id) return { label: 'Recommendations', sublabel: (_library[`${type}:${id}`] ?? _library[`anime:${id}`])?.title }
+
   const season = path.match(/^\/tv\/(\d+)\/season\/(\d+)$/)
   if (season) return { label: showNames.get(season[1]) ?? `Show ${season[1]}`, sublabel: `Season ${season[2]}` }
 
