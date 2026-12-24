@@ -2,7 +2,7 @@
 
 A personal movie & TV tracking desktop app built with Electron, React, and Tailwind CSS. Log what you watch, rate it, build lists, and explore your viewing statistics, all stored locally on your machine. Powered by [TMDb](https://www.themoviedb.org/) for movie and TV data.
 
-> **Privacy first:** all of your data lives in local JSON files in your user data directory. There is no backend and nothing is uploaded anywhere except direct API calls to TMDb.
+> **Privacy first:** all of your data lives in local JSON files in your user data directory. There is no backend and nothing is uploaded anywhere except direct API calls to TMDb (and to OMDb, only if you add a key for it).
 
 ---
 
@@ -14,7 +14,11 @@ A personal movie & TV tracking desktop app built with Electron, React, and Tailw
 - **Watch history**: a full chronological log of every play, including rewatches, with per-entry notes and tags
 - **Smart lists**: build custom lists by hand, or define rules (by rating, year, genre, play count, runtime, and more) that populate a list automatically
 - **Physical collection**: catalog the movies and shows you own across formats (Blu-ray, DVD, 4K, VHS, digital) with purchase dates and notes
-- **Discover & search**: find new titles, browse by person and cast, and explore recommendations and similar titles
+- **Title pages**: where to stream, rent or buy in your country, age rating, release dates, the rest of the film series, and a colored grid of every episode's rating
+- **Coming Up**: the next episode of every show you follow and the films on your watchlist that aren't out yet, day by day
+- **For You and Pick for me**: suggestions based on what you rated well, and a random pick from your watchlist when you can't decide
+- **Discover & search**: find new titles by genre, decade, score, length, language or streaming service, browse by person and cast, and hide what you already have
+- **People**: see where you know someone from, what you have seen of them, and your most watched actors and directors
 - **Statistics**: charts and insights into your watching habits (via Recharts)
 - **Import**: bring in your history from Letterboxd exports, Trakt exports, or CSV files
 - **Spoiler protection**: hide episode titles, descriptions, ratings, and cast episode counts until you're caught up
@@ -52,7 +56,11 @@ Cinemate needs a free TMDb API key to fetch movie and TV data. It only takes a f
 11. Click to **access your API details**. Your key is shown under **"API Key"** at the bottom of the page.
 12. Copy that key and paste it into Cinemate during the first-launch setup wizard.
 
-This product uses the TMDb API but is **not endorsed or certified by TMDb.** Your use of the key is subject to the [TMDb Terms of Use](https://www.themoviedb.org/terms-of-use).
+This product uses the TMDb API but is **not endorsed or certified by TMDb.** Your use of the key is subject to the [TMDb Terms of Use](https://www.themoviedb.org/terms-of-use). Streaming services come from JustWatch, through TMDb.
+
+### Scores from other sites (optional)
+
+With a free key from [omdbapi.com](https://www.omdbapi.com/apikey.aspx), entered under **Settings**, title pages also show the scores of IMDb, Rotten Tomatoes and Metacritic. They come from the [OMDb API](https://www.omdbapi.com/), whose content is licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). A free key allows 1,000 requests a day.
 
 ### Installation (Windows)
 
@@ -81,6 +89,7 @@ Most of how Cinemate looks and behaves is configurable under **Settings**:
 - **Accent color**: purple, blue, green, orange, pink, or red
 - **Rating system**: 10-star or 5-star
 - **Time format**: 12-hour or 24-hour
+- **Country**: which streaming services, age ratings and release dates title pages show
 - **Custom tags**: define your own tags to attach to watch-history entries
 - **Spoiler protection**: independently hide episode titles, episode descriptions, media descriptions, ratings, and cast episode counts
 - **Quality-of-life toggles**: auto-remove from watchlist when watched, allow future-dated logs, auto-scroll to the next unwatched episode from show progress, and mark a show as watched when you catch up
@@ -107,7 +116,7 @@ All data is stored as JSON files in your OS user data directory (e.g. `%APPDATA%
 
 ### Prerequisites
 
-- Node.js 18+ and npm
+- Node.js 18+ and npm (22.12+ to run the tests)
 
 ### Getting started
 
@@ -149,6 +158,7 @@ src/
     lib/
       db.ts         JSON-file storage via IPC (settings, library, watchHistory, lists, cache)
       tmdb.ts       TMDb API client (rate-limited, cached)
+      omdb.ts       Scores of other sites (optional, needs its own key)
       store.ts      Zustand store (all app state + actions)
       updater.ts    Auto-update store + event bridge (toasts, Settings UI)
       utils.ts      cn(), date/image helpers
