@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { Fragment, useRef, useState } from 'react'
 import { Check, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import type { MediaTarget } from '../../lib/mediaActions'
@@ -42,6 +42,8 @@ function ListChoices({ itemId, target }: { itemId: string; target?: MediaTarget 
   const toggleListItem = useStore(s => s.toggleListItem)
   const createListWith = useStore(s => s.createListWith)
   const [name, setName] = useState('')
+  const smart = lists.filter((l) => l.rules?.enabled)
+  const manual = lists.filter((l) => !l.rules?.enabled)
 
   const handleCreate = async () => {
     if (!name.trim()) return
@@ -53,32 +55,34 @@ function ListChoices({ itemId, target }: { itemId: string; target?: MediaTarget 
   return (
     <>
       <p className="text-xs font-medium text-muted-foreground px-1 pb-1.5 border-b border-border/50 mb-1.5">Your Lists</p>
-      {lists.length === 0 && (
+      {manual.length === 0 && (
         <p className="text-xs text-muted-foreground px-1 py-2">No lists yet. Create one below.</p>
       )}
       <div className="space-y-0.5 mb-2 max-h-60 overflow-y-auto">
-        {lists.map((list) => {
+        {[...manual, ...smart].map((list) => {
           const isSmart = !!list.rules?.enabled
           const inList = list.itemIds.includes(itemId)
           return (
-            <button
-              key={list.id}
-              role="checkbox"
-              aria-checked={inList}
-              onClick={() => toggleListItem(list, itemId, target)}
-              disabled={isSmart}
-              title={isSmart ? 'Smart list - items determined by rules' : undefined}
-              className={cn(
-                'flex items-center gap-2 w-full px-2 py-1.5 rounded-md transition-colors text-left',
-                isSmart ? 'cursor-not-allowed opacity-60' : 'hover:bg-secondary cursor-pointer'
-              )}
-            >
-              <div className={cn('h-4 w-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors', inList ? 'bg-primary border-primary' : 'border-border')}>
-                {inList && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <span className="text-sm truncate flex-1">{list.name}</span>
-              {isSmart && <Zap className="h-2.5 w-2.5 text-primary flex-shrink-0" />}
-            </button>
+            <Fragment key={list.id}>
+              {list === smart[0] && <p className="text-xs font-medium text-muted-foreground px-1 pt-2 pb-1">Smart Lists</p>}
+              <button
+                role="checkbox"
+                aria-checked={inList}
+                onClick={() => toggleListItem(list, itemId, target)}
+                disabled={isSmart}
+                title={isSmart ? 'Smart list - items determined by rules' : undefined}
+                className={cn(
+                  'flex items-center gap-2 w-full px-2 py-1.5 rounded-md transition-colors text-left',
+                  isSmart ? 'cursor-not-allowed opacity-60' : 'hover:bg-secondary cursor-pointer'
+                )}
+              >
+                <div className={cn('h-4 w-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors', inList ? 'bg-primary border-primary' : 'border-border')}>
+                  {inList && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
+                </div>
+                <span className="text-sm truncate flex-1">{list.name}</span>
+                {isSmart && <Zap className="h-2.5 w-2.5 text-primary flex-shrink-0" />}
+              </button>
+            </Fragment>
           )
         })}
       </div>
