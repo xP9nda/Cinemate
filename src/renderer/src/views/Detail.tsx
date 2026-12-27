@@ -2,7 +2,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { useParams, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
 import {
   ArrowLeft, Star, Clock, Calendar, Tv, Bookmark, Plus, Check, Clapperboard,
-  ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, X, Ban, Zap,
+  ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, X, Ban,
   Archive, MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap, type LucideIcon
 } from 'lucide-react'
 
@@ -40,12 +40,12 @@ import { WhereToWatch } from '../components/shared/WhereToWatch'
 import { LogEntryModal } from '../components/shared/LogEntryModal'
 import { LogAllDialog } from '../components/shared/LogAllDialog'
 import { ConfirmDialog } from '../components/shared/ConfirmDialog'
+import { ListPicker } from '../components/shared/ListPicker'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Separator } from '../components/ui/separator'
 import { Popover, PopoverContent, PopoverAnchor, PopoverTrigger } from '../components/ui/popover'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '../components/ui/dropdown-menu'
 import { DateTimePicker } from '../components/ui/date-time-picker'
-import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Textarea } from '../components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
@@ -1322,88 +1322,6 @@ function CommunityScore({ score, votes, label = 'TMDb community rating', detail 
         )}
       </TooltipContent>
     </Tooltip>
-  )
-}
-
-/** Popover on `children` with every list, to put a title or an episode in or start a new list with it. */
-function ListPicker({ itemId, target, align, children }: {
-  itemId: string
-  target?: MediaTarget       // for a title, which can be listed without being in the library
-  align: 'start' | 'end'
-  children: React.ReactElement
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent className="w-64 p-2" align={align}>
-        <ListChoices itemId={itemId} target={target} />
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function ListChoices({ itemId, target }: { itemId: string; target?: MediaTarget }) {
-  const lists = useStore(s => s.lists)
-  const toggleListItem = useStore(s => s.toggleListItem)
-  const createListWith = useStore(s => s.createListWith)
-  const [name, setName] = useState('')
-
-  const handleCreate = async () => {
-    if (!name.trim()) return
-    const list = await createListWith(name, itemId, target)
-    setName('')
-    toast.success(`Added to "${list.name}"`)
-  }
-
-  return (
-    <>
-      <p className="text-xs font-medium text-muted-foreground px-1 pb-1.5 border-b border-border/50 mb-1.5">Your Lists</p>
-      {lists.length === 0 && (
-        <p className="text-xs text-muted-foreground px-1 py-2">No lists yet. Create one below.</p>
-      )}
-      <div className="space-y-0.5 mb-2 max-h-60 overflow-y-auto">
-        {lists.map((list) => {
-          const isSmart = !!list.rules?.enabled
-          const inList = list.itemIds.includes(itemId)
-          return (
-            <button
-              key={list.id}
-              role="checkbox"
-              aria-checked={inList}
-              onClick={() => toggleListItem(list, itemId, target)}
-              disabled={isSmart}
-              title={isSmart ? 'Smart list - items determined by rules' : undefined}
-              className={cn(
-                'flex items-center gap-2 w-full px-2 py-1.5 rounded-md transition-colors text-left',
-                isSmart ? 'cursor-not-allowed opacity-60' : 'hover:bg-secondary cursor-pointer'
-              )}
-            >
-              <div className={cn('h-4 w-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors', inList ? 'bg-primary border-primary' : 'border-border')}>
-                {inList && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-              </div>
-              <span className="text-sm truncate flex-1">{list.name}</span>
-              {isSmart && <Zap className="h-2.5 w-2.5 text-primary flex-shrink-0" />}
-            </button>
-          )
-        })}
-      </div>
-      <div className="border-t border-border/50 pt-2">
-        <p className="text-xs text-muted-foreground px-1 mb-1.5">Create new list</p>
-        <div className="flex gap-1.5">
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="List name..."
-            aria-label="New list name"
-            className="h-7 text-xs"
-            onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
-          />
-          <Button size="sm" className="h-7 px-2 text-xs flex-shrink-0" onClick={handleCreate} disabled={!name.trim()}>
-            Create
-          </Button>
-        </div>
-      </div>
-    </>
   )
 }
 

@@ -1,6 +1,6 @@
 import { useState, useRef, memo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Eye, Bookmark, Star, Edit2, Trash2, MoreHorizontal, Archive, Play, X, RotateCcw, Undo2, Repeat2, MessageSquare, type LucideIcon } from 'lucide-react'
+import { Eye, Bookmark, Star, Edit2, Trash2, MoreHorizontal, Archive, List, Play, X, RotateCcw, Undo2, Repeat2, MessageSquare, type LucideIcon } from 'lucide-react'
 import { cn, entryOf, posterUrl, releaseYear, fmtRating, fmtDate, statusLabel } from '../../lib/utils'
 import { isAnime } from '../../lib/tmdb'
 import { useStore } from '../../lib/store'
@@ -16,6 +16,7 @@ import { Tooltip, TooltipTrigger, TooltipContent, HoverTooltip } from '../ui/too
 import { LogEntryModal } from './LogEntryModal'
 import { LogAllDialog } from './LogAllDialog'
 import { CollectionForm } from './CollectionForm'
+import { ListPicker } from './ListPicker'
 import type { TMDbSearchResult, MediaType, LibraryEntry, WatchHistoryEntry, WatchStatus } from '../../types'
 
 interface MediaCardProps {
@@ -50,6 +51,34 @@ interface MediaCardProps {
 function detectType(item: TMDbSearchResult): MediaType {
   if (item.media_type !== 'tv') return 'movie'
   return isAnime(item) ? 'anime' : 'tv'
+}
+
+// Narrow cards have no room for four at full size, so they shrink.
+const QUICK_ACTION = 'h-auto w-7 min-w-0 shrink aspect-square rounded-full backdrop-blur-sm border transition-colors'
+
+function ListButton({ itemId, target }: { itemId: string; target: MediaTarget }) {
+  const listed = useStore(s => s.lists.some((l) => !l.rules?.enabled && l.itemIds.includes(itemId)))
+  const label = listed ? 'In a list (click to change)' : 'Add to list'
+  return (
+    <ListPicker itemId={itemId} target={target} align="start" modal>
+      <HoverTooltip label={label}>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className={cn(
+            QUICK_ACTION,
+            listed
+              ? 'bg-info/70 border-info hover:bg-info'
+              : 'bg-black/40 border-white/20 hover:bg-info hover:border-info'
+          )}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={label}
+        >
+          <List className="h-3.5 w-3.5 text-white" />
+        </Button>
+      </HoverTooltip>
+    </ListPicker>
+  )
 }
 
 export const MediaCard = memo(function MediaCard({
@@ -98,7 +127,7 @@ export const MediaCard = memo(function MediaCard({
   const [collectionFormOpen, setCollectionFormOpen] = useState(false)
   const [logOpen, setLogOpen] = useState(false)
   const [tvConfirmOpen, setTvConfirmOpen] = useState(false)
-  // Only mount the DropdownMenu Root the first time the card is hovered. The Root
+  // Only mount the menu and list picker Roots the first time the card is hovered. A Root
   // installs popper + portal context even when closed, which is wasted on cards
   // the user never interacts with.
   const [menuMounted, setMenuMounted] = useState(false)
@@ -155,8 +184,8 @@ export const MediaCard = memo(function MediaCard({
       )}
       style={width != null ? { width } : undefined}
       onClick={handleClick}
-      onPointerEnter={hasLibraryActions && !menuMounted ? () => setMenuMounted(true) : undefined}
-      onFocus={hasLibraryActions && !menuMounted ? () => setMenuMounted(true) : undefined}
+      onPointerEnter={!menuMounted ? () => setMenuMounted(true) : undefined}
+      onFocus={!menuMounted ? () => setMenuMounted(true) : undefined}
     >
       <div className="relative w-full aspect-[2/3] rounded-lg overflow-hidden bg-secondary ring-1 ring-border/40 group-hover:ring-primary/50 transition-all duration-200">
         {imgSrc && !imgLoaded && !imgError && <Skeleton className="absolute inset-0 w-full h-full" />}
@@ -246,13 +275,13 @@ export const MediaCard = memo(function MediaCard({
         {/* Bottom gradient - always shows title/meta; hover reveals quick actions above. */}
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent pt-12 pb-2.5 px-2.5">
           {/* Quick actions - reserved space so title position never shifts. */}
-          <div className="flex items-center gap-1 mb-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 pointer-events-none group-hover:pointer-events-auto focus-within:pointer-events-auto">
+          <div className="flex items-center gap-1 mb-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 pointer-events-none group-hover:pointer-events-auto focus-within:pointer-events-auto has-[[aria-expanded=true]]:opacity-100">
             <HoverTooltip label="Mark as watched">
               <Button
                 size="icon-sm"
                 variant="ghost"
                 className={cn(
-                  'h-7 w-7 rounded-full backdrop-blur-sm border transition-colors',
+                  QUICK_ACTION,
                   entry?.status === 'watched'
                     ? 'bg-primary/80 border-primary hover:bg-primary'
                     : 'bg-black/40 border-white/20 hover:bg-primary hover:border-primary'
@@ -268,7 +297,7 @@ export const MediaCard = memo(function MediaCard({
                 size="icon-sm"
                 variant="ghost"
                 className={cn(
-                  'h-7 w-7 rounded-full backdrop-blur-sm border transition-colors',
+                  QUICK_ACTION,
                   entry?.status === 'watchlist'
                     ? 'bg-teal/70 border-teal hover:bg-teal'
                     : 'bg-black/40 border-white/20 hover:bg-teal hover:border-teal'
@@ -284,7 +313,7 @@ export const MediaCard = memo(function MediaCard({
                 size="icon-sm"
                 variant="ghost"
                 className={cn(
-                  'h-7 w-7 rounded-full backdrop-blur-sm border transition-colors',
+                  QUICK_ACTION,
                   inCollection
                     ? 'bg-warning/60 border-warning hover:bg-warning/80'
                     : 'bg-black/40 border-white/20 hover:bg-warning/60 hover:border-warning'
@@ -295,6 +324,7 @@ export const MediaCard = memo(function MediaCard({
                 <Archive className="h-3.5 w-3.5 text-white" />
               </Button>
             </HoverTooltip>
+            {menuMounted && <ListButton itemId={libId} target={target} />}
           </div>
 
           {/* Rewatch / review indicators. Their own row above the rating so a

@@ -25,14 +25,16 @@ TooltipContent.displayName = TooltipPrimitive.Content.displayName
 // Controlled `open` so Radix's own pointer listeners on the trigger are the single
 // source of truth. A button that fades out while hovered could otherwise leave its
 // tooltip on screen.
-function HoverTooltip({ label, children }: { label: string; children: React.ReactElement }) {
+// Passes on what it is given, so the button in it can be the trigger of a popover too.
+const HoverTooltip = React.forwardRef<HTMLButtonElement, { label: string; children: React.ReactElement }>(({ label, children, ...props }, ref) => {
   const [open, setOpen] = React.useState(false)
   return (
     <Tooltip open={open} onOpenChange={setOpen} delayDuration={0}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger ref={ref} asChild {...props}>{children}</TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   )
-}
+})
+HoverTooltip.displayName = 'HoverTooltip'
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, HoverTooltip }
