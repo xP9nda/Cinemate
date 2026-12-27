@@ -1,5 +1,18 @@
 import type { CollectionEntry } from '../types'
 
+export const COLLECTION_SORTS = ['addedDate', 'purchasedDate', 'title'] as const
+export type CollectionSort = typeof COLLECTION_SORTS[number]
+
+/** Items without a purchase date come last in both directions. Equal ones are listed newest first. */
+export function sortCollection<T extends Pick<CollectionEntry, CollectionSort>>(items: T[], sort: CollectionSort, dir: 'asc' | 'desc'): T[] {
+  const sign = dir === 'asc' ? 1 : -1
+  return [...items].sort((a, b) => {
+    if (sort === 'addedDate') return sign * (a.addedDate - b.addedDate)
+    if (sort === 'purchasedDate' && !a.purchasedDate !== !b.purchasedDate) return a.purchasedDate ? -1 : 1
+    return sign * (a[sort] ?? '').localeCompare(b[sort] ?? '') || b.addedDate - a.addedDate
+  })
+}
+
 /** Every title in a collection entry: a box set of films has several. */
 export function mediaIdsOf({ films, mediaId }: Pick<CollectionEntry, 'films' | 'mediaId'>): string[] {
   return films?.map((f) => f.mediaId) ?? (mediaId ? [mediaId] : [])
@@ -39,7 +52,7 @@ function ranges(numbers: number[]): string {
 
 /** What is in the box, or nothing for a single film or an entire show. */
 export function contentsLabel({ films, parts }: Pick<CollectionEntry, 'films' | 'parts'>): string {
-  if (films) return `${films.length} films: ${films.map((f) => f.title).join(', ')}`
+  if (films) return `${films.length} films`
   if (!parts) return ''
   const seasons: number[] = []
   const episodes = new Map<number, number[]>()

@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { contentsLabel, mediaIdsOf, ownsPart, toggleEpisode, toggleSeason } from './collection'
+import { contentsLabel, mediaIdsOf, ownsPart, sortCollection, toggleEpisode, toggleSeason } from './collection'
 
 const season2 = ['2:1', '2:2', '2:3']
+
+describe('collection order', () => {
+  const items = [
+    { title: 'b', purchasedDate: null, addedDate: 1 },
+    { title: 'a', purchasedDate: '2026-02-01', addedDate: 2 },
+    { title: 'd', purchasedDate: '2025-02-01', addedDate: 3 },
+    { title: 'c', purchasedDate: null, addedDate: 4 },
+  ]
+  const order = (...by: ['addedDate' | 'purchasedDate' | 'title', 'asc' | 'desc']) =>
+    sortCollection(items, ...by).map((i) => i.title).join('')
+
+  it('keeps items without a purchase date last in both directions', () => {
+    expect(order('purchasedDate', 'desc')).toBe('adcb')
+    expect(order('purchasedDate', 'asc')).toBe('dacb')
+  })
+
+  it('sorts by date added and title', () => {
+    expect(order('addedDate', 'desc')).toBe('cdab')
+    expect(order('title', 'asc')).toBe('abcd')
+  })
+})
 
 describe('collection contents', () => {
   it('finds every film of a box set', () => {
