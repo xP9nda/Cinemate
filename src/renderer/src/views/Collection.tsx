@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Archive, Plus, Trash2, Search, Film, Tv, Package, Edit2, X, Filter } from 'lucide-react'
+import { contentsLabel } from '../lib/collection'
 import { useStore } from '../lib/store'
 import { cn, fmtDate, posterUrl } from '../lib/utils'
 import { EmptyState } from '../components/shared/EmptyState'
@@ -32,7 +33,7 @@ export function Collection() {
     let items = [...collection].sort((a, b) => b.addedDate - a.addedDate)
     if (query.trim()) {
       const q = query.toLowerCase()
-      items = items.filter((c) => c.title.toLowerCase().includes(q) || c.notes.toLowerCase().includes(q))
+      items = items.filter((c) => c.title.toLowerCase().includes(q) || c.films?.some((f) => f.title.toLowerCase().includes(q)) || c.notes.toLowerCase().includes(q))
     }
     if (formatFilter !== 'all') items = items.filter((c) => c.format === formatFilter)
     if (typeFilter !== 'all') items = items.filter((c) => c.mediaType === typeFilter)
@@ -134,6 +135,7 @@ export function Collection() {
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' }}>
               {filtered.slice(0, visibleCount).map((item) => {
                 // Linked by its id, so it opens even when the title isn't in the library.
+                const contents = contentsLabel(item)
                 const open = item.mediaId
                   ? () => navigate(`/detail/${item.mediaId!.replace(':', '/')}`, { state: { backLabel: 'Collection' } })
                   : undefined
@@ -202,6 +204,7 @@ export function Collection() {
                         </div>
                       </div>
 
+                      {contents && <p className="text-[11px] text-muted-foreground mt-1 truncate" title={contents}>{contents}</p>}
                       {item.purchasedDate && (
                         <p className="text-[11px] text-muted-foreground mt-1">
                           Purchased {fmtDate(item.purchasedDate)}

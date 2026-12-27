@@ -3,12 +3,13 @@ import { useParams, useNavigate, useLocation, useNavigationType } from 'react-ro
 import {
   ArrowLeft, Star, Clock, Calendar, Tv, Bookmark, Plus, Check, Clapperboard,
   ChevronDown, ChevronRight, ChevronUp, History, Trash2, List, Repeat2, X, Ban, Zap,
-  MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap, type LucideIcon
+  Archive, MoreHorizontal, RotateCcw, Undo2, Pencil, DatabaseZap, type LucideIcon
 } from 'lucide-react'
 
 import { getMovie, getRegularSeasons, getTV } from '../lib/tmdb'
 import { clearCacheForMedia, getCacheUsageForMedia } from '../lib/db'
 import { forgetScores } from '../lib/omdb'
+import { contentsLabel, mediaIdsOf, ownsPart } from '../lib/collection'
 import { useStore } from '../lib/store'
 import { keyCrewGroups, type CrewGroup } from '../lib/credits'
 import { catalogFromSeasons, type MediaTarget } from '../lib/mediaActions'
@@ -34,6 +35,7 @@ import { FilmSeries } from '../components/shared/FilmSeries'
 import { EpisodeRatings } from '../components/shared/EpisodeRatings'
 import { SpoilerText } from '../components/shared/SpoilerText'
 import { MediaCard } from '../components/shared/MediaCard'
+import { CollectionForm, FORMAT_LABELS } from '../components/shared/CollectionForm'
 import { WhereToWatch } from '../components/shared/WhereToWatch'
 import { LogEntryModal } from '../components/shared/LogEntryModal'
 import { LogAllDialog } from '../components/shared/LogAllDialog'
@@ -50,7 +52,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { toast } from 'sonner'
 import type {
-  TMDbMovie, TMDbTV, TMDbSeason, TMDbEpisode, TMDbSearchResult, MediaType,
+  TMDbMovie, TMDbTV, TMDbSeason, TMDbEpisode, TMDbSearchResult, MediaType, CollectionEntry,
   EpisodeProgress, RatingSystem, TimeFormat, WatchHistoryEntry
 } from '../types'
 
@@ -125,6 +127,7 @@ export function Detail() {
   const settings = useStore(s => s.settings)
   const entry = useStore(s => s.library[libId])
   const lists = useStore(s => s.lists)
+  const collection = useStore(s => s.collection)
   const watchHistory = useStore(s => s.watchHistory)
   const removeHistory = useStore(s => s.removeHistory)
   const toggleWatchlist = useStore(s => s.toggleWatchlist)
@@ -151,6 +154,8 @@ export function Detail() {
   const [logging, setLogging] = useState<{
     episodeKey?: string; episodeTitle?: string; firstWatch?: boolean; rewatch: boolean
   } | null>(null)
+  // What the collection form is open for: a copy to edit, or a new one with these parts ticked.
+  const [collecting, setCollecting] = useState<{ existing?: CollectionEntry; parts?: string[] } | null>(null)
   const [markAllConfirm, setMarkAllConfirm] = useState(false)
   const [dropConfirm, setDropConfirm] = useState(false)
   const [rewatchConfirm, setRewatchConfirm] = useState(false)
@@ -269,6 +274,7 @@ export function Detail() {
   }), [mediaType, tmdbId, movie, tv])
 
   const show = useMemo(() => tv && showRuntime(tv, allSeasons, entry?.runtime), [tv, allSeasons, entry?.runtime])
+  const copies = useMemo(() => collection.filter((c) => mediaIdsOf(c).includes(libId)), [collection, libId])
   const listedIds = useMemo(() => new Set(lists.flatMap((l) => l.itemIds)), [lists])
   const listCount = lists.filter((l) => !l.rules?.enabled && l.itemIds.includes(libId)).length
 
@@ -520,6 +526,39 @@ export function Detail() {
                 </Button>
               </ListPicker>
 
+              {copies.length === 0 ? (
+                <Button size="sm" variant="outline" onClick={() => setCollecting({})} className="gap-1.5">
+                  <Archive className="h-3.5 w-3.5" />
+                  Add to Collection
+                </Button>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="outline" className="gap-1.5">
+                      <Archive className="h-3.5 w-3.5 text-warning" />
+                      In Collection
+                      {copies.length > 1 && (
+                        <span className="ml-0.5 text-[10px] bg-primary/20 text-primary rounded-full px-1.5">{copies.length}</span>
+                      )}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-64">
+                    {copies.map((copy) => (
+                      <DropdownMenuItem key={copy.id} onClick={() => setCollecting({ existing: copy })}>
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span className="flex-shrink-0">{FORMAT_LABELS[copy.format]}</span>
+                        <span className="text-xs text-muted-foreground truncate">{contentsLabel(copy) || (tv && 'Entire show')}</span>
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => setCollecting({})}>
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Another Copy
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
               {entry?.status === 'dropped' && (
                 <Button size="sm" variant="outline" onClick={handleUndrop} className="gap-1.5">
                   <Undo2 className="h-3.5 w-3.5" />
@@ -745,6 +784,9 @@ export function Detail() {
 
                     const watchedEpisodes = season.episodes.filter((ep) => entry?.tvProgress?.[epKeyOf(ep)]?.watchedAt)
                     const watchedInSeason = watchedEpisodes.length
+                    // Two half-season volumes make a whole one too.
+                    const seasonOwned = ownsPart(copies, String(season.season_number))
+                      || (season.episodes.length > 0 && season.episodes.every((ep) => ownsPart(copies, epKeyOf(ep))))
                     const minutesOf = (episodes: TMDbEpisode[]) =>
                       episodes.reduce((sum, ep) => sum + (show?.epRuntime.get(epKeyOf(ep)) ?? 0), 0)
                     const seasonRuntime = minutesOf(season.episodes)
@@ -822,6 +864,16 @@ export function Detail() {
                                   {watchedInSeason}/{season.episodes.length}
                                 </span>
                               )}
+                              <button
+                                onClick={(e) => { e.stopPropagation(); setCollecting({ parts: [String(season.season_number)] }) }}
+                                className={cn('p-1 rounded hover:bg-secondary transition-colors cursor-pointer', seasonOwned ? 'text-warning' : 'hover:text-foreground')}
+                                aria-label={seasonOwned
+                                  ? `Season ${season.season_number} is in your collection, add another copy`
+                                  : `Add season ${season.season_number} to collection`}
+                                title={seasonOwned ? 'In collection (click to add another copy)' : 'Add to collection'}
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           </div>
 
@@ -878,6 +930,7 @@ export function Detail() {
                                   inLibrary={!!entry}
                                   playsCount={playsOf(watchHistory, itemId).length}
                                   listed={listedIds.has(itemId)}
+                                  owned={ownsPart(copies, epKeyOf(ep))}
                                   onLog={openEpisodeLog}
                                   onViewPlays={openEpisodePlays}
                                 />
@@ -1023,6 +1076,22 @@ export function Detail() {
           None of your own data is touched: your library entry, ratings, review, watch history and list membership all live separately and are kept.
         </p>
       </ConfirmDialog>
+
+      {collecting && (
+        <Dialog open onOpenChange={(v) => { if (!v) setCollecting(null) }}>
+          <DialogContent className="max-w-md" aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()}>
+            <DialogHeader>
+              <DialogTitle>{collecting.existing ? 'Edit Item' : 'Add to Collection'}</DialogTitle>
+            </DialogHeader>
+            <CollectionForm
+              existing={collecting.existing}
+              initial={{ mediaId: libId, title, posterPath: target.posterPath, mediaType, parts: collecting.parts }}
+              onClose={() => setCollecting(null)}
+              onSaved={() => setCollecting(null)}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
       {markAllConfirm && <LogAllDialog target={target} seasons={allSeasons} onClose={() => setMarkAllConfirm(false)} />}
 
@@ -1345,6 +1414,7 @@ interface EpisodeRowProps {
   inLibrary: boolean
   playsCount: number
   listed: boolean
+  owned: boolean
   onLog: (ep: TMDbEpisode) => void
   onViewPlays: (ep: TMDbEpisode) => void
 }
@@ -1352,7 +1422,7 @@ interface EpisodeRowProps {
 // Memoised: a long show has hundreds of these, and opening a dialog or logging one
 // episode changes nothing for the others.
 const EpisodeRow = memo(function EpisodeRow({
-  ep, target, progress, inLibrary, playsCount, listed, onLog, onViewPlays
+  ep, target, progress, inLibrary, playsCount, listed, owned, onLog, onViewPlays
 }: EpisodeRowProps) {
   const navigate = useNavigate()
   const { ratingSystem, spoilerProtection } = useStore(s => s.settings)
@@ -1443,6 +1513,7 @@ const EpisodeRow = memo(function EpisodeRow({
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
             {ep.air_date && <span className="text-xs text-muted-foreground">{fmtDate(ep.air_date, 'MMM d, yyyy')}</span>}
+            {owned && <Archive className="h-3 w-3 text-warning" aria-label="In collection" />}
             {!!ep.runtime && <span className="text-xs text-muted-foreground">{fmtRuntime(ep.runtime)}</span>}
             {ep.vote_average > 0 && (
               <span className="text-xs text-muted-foreground">

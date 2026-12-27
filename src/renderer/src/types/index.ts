@@ -440,9 +440,17 @@ export interface SpoilerSettings {
 export type SeasonDisplay = 'start_expanded' | 'start_collapsed'
 export type CollectionFormat = 'blu-ray' | 'dvd' | '4k' | 'vhs' | 'digital' | 'other'
 
+export interface CollectionFilm {
+  mediaId: string
+  title: string
+  posterPath: string | null
+}
+
 export interface CollectionEntry {
   id: string
   mediaId: string | null
+  parts?: string[]                     // of a show: "1" is a season, "1:3" an episode; the entire show when absent
+  films?: CollectionFilm[]             // of a box set with several films, the one in mediaId included
   title: string
   posterPath: string | null
   mediaType: MediaType

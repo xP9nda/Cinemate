@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { DialogFooter } from '../ui/dialog'
 import { DatePicker } from '../ui/date-picker'
 import { toast } from 'sonner'
-import type { CollectionEntry, CollectionFormat, MediaType } from '../../types'
+import { SeriesFilms, ShowParts } from './CollectionContents'
+import type { CollectionEntry, CollectionFilm, CollectionFormat, MediaType } from '../../types'
 
 export const FORMAT_LABELS: Record<CollectionFormat, string> = {
   'blu-ray': 'Blu-ray',
@@ -37,6 +38,7 @@ interface CollectionFormProps {
     title?: string
     posterPath?: string | null
     mediaType?: MediaType
+    parts?: string[]
   }
   onClose: () => void
   onSaved: () => void
@@ -54,17 +56,26 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
   const [notes, setNotes] = useState(existing?.notes ?? '')
   const [saving, setSaving] = useState(false)
 
-  const isLinked = !!(existing?.mediaId ?? initial?.mediaId)
+  const mediaId = existing?.mediaId ?? initial?.mediaId ?? null
+  const posterPath = existing?.posterPath ?? initial?.posterPath ?? null
+  const isLinked = !!mediaId
+  const [linkedType, linkedId] = mediaId?.split(':') ?? []
+  const [parts, setParts] = useState(existing?.parts ?? initial?.parts)
+  const [films, setFilms] = useState<CollectionFilm[]>(existing?.films ?? (mediaId ? [{ mediaId, title, posterPath }] : []))
 
   const handleSave = async () => {
     if (!title.trim()) { toast.error('Title is required'); return }
+    if (parts?.length === 0 || (isLinked && films.length === 0)) { toast.error('Tick what you own'); return }
     setSaving(true)
     try {
+      const lead = films.find((f) => f.mediaId === mediaId) ?? films[0]   // the film it opens
       const entry: CollectionEntry = {
         id: existing?.id ?? `col:${uid()}`,
-        mediaId: existing?.mediaId ?? initial?.mediaId ?? null,
+        mediaId: lead?.mediaId ?? null,
+        ...(parts && { parts }),
+        ...(films.length > 1 && { films }),
         title: title.trim(),
-        posterPath: existing?.posterPath ?? initial?.posterPath ?? null,
+        posterPath: lead ? lead.posterPath : posterPath,
         mediaType,
         format,
         purchasedDate: purchasedDate || null,
@@ -87,6 +98,20 @@ export function CollectionForm({ existing, initial, onClose, onSaved }: Collecti
         <Label htmlFor="col-title">Title</Label>
         <Input id="col-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Movie or show title" readOnly={isLinked} className={isLinked ? 'cursor-default opacity-60' : ''} />
       </div>
+
+      {linkedType === 'movie' && (
+        <SeriesFilms
+          tmdbId={Number(linkedId)}
+          value={films}
+          onChange={(next, seriesName) => {
+            setFilms(next)
+            if (next.length > 0) setTitle(next.length > 1 ? seriesName : next[0].title)
+          }}
+        />
+      )}
+      {(linkedType === 'tv' || linkedType === 'anime') && (
+        <ShowParts tmdbId={Number(linkedId)} value={parts} onChange={setParts} />
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">

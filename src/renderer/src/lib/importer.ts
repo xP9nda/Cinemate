@@ -1,6 +1,7 @@
 import type {
   AppSettings, CollectionEntry, CustomList, EpisodeProgress, LibraryEntry, TMDbEpisode, TMDbSeason, WatchHistoryEntry, WatchStatus,
 } from '../types'
+import { mediaIdsOf } from './collection'
 import type { ParsedCollectionItem, ParsedList, RawImportItem } from './importHelpers'
 import { buildLibEntry, type MediaTarget } from './mediaActions'
 import { averageRuntime, estimateEntryStats, isRewatching, watchedEpisodeCount } from './mediaStats'
@@ -299,7 +300,7 @@ export function mergeImport(
   }
 
   // Items added by hand, or by an import before they were linked, are known by title only.
-  const owned = new Set(current.collection.map((c) => c.mediaId ?? `${c.mediaType}|${c.title}`))
+  const owned = new Set(current.collection.flatMap((c) => c.mediaId ? mediaIdsOf(c) : [`${c.mediaType}|${c.title}`]))
   const collection: CollectionEntry[] = []
   for (const { mediaType, tmdbId, title, format, purchasedDate, notes } of collectionItems) {
     const mediaId = libraryId(mediaType, tmdbId)

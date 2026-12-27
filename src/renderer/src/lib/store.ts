@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, CollectionEntry, AccentColor, Theme, WatchStatus, RatingSystem, TMDbSeason } from '../types'
 import * as db from './db'
 import { setApiKey, setCountry, setTTL } from './tmdb'
+import { mediaIdsOf } from './collection'
 import { computeRuleItemIds, arraysEqualSet } from './rulesEngine'
 import { convertRating, countryOf, normalizeTag, ratingDateProxy, parseDateMs } from './utils'
 import { latestEpisodePlays, latestPlayDate, playsOf } from './plays'
@@ -19,9 +20,7 @@ let airedScanLastRun = 0
 let airedScanInFlight = false
 
 function buildCollectionMediaIds(collection: CollectionEntry[]): Set<string> {
-  const set = new Set<string>()
-  for (const c of collection) if (c.mediaId) set.add(c.mediaId)
-  return set
+  return new Set(collection.flatMap(mediaIdsOf))
 }
 
 /** Swap in the new versions of existing items where they stand, and add the others at the end. */
