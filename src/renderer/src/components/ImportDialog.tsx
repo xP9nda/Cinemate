@@ -343,7 +343,7 @@ export function ImportDialog({ open, onOpenChange, initialSource }: Props) {
                 </div>
               </button>
             </div>
-            <p className="text-[11px] text-muted-foreground/50 text-center">
+            <p className="text-[11px] text-muted-foreground text-center">
               Not affiliated with or endorsed by Letterboxd or Trakt.
             </p>
           </div>
@@ -365,7 +365,7 @@ export function ImportDialog({ open, onOpenChange, initialSource }: Props) {
                       <div className="flex items-baseline gap-1.5 flex-wrap">
                         <code className="font-mono text-[11px] text-primary">{f.name}</code>
                         {f.hint && (
-                          <span className="text-[10px] text-muted-foreground/70">({f.hint})</span>
+                          <span className="text-[10px] text-muted-foreground">({f.hint})</span>
                         )}
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{f.desc}</p>
@@ -418,7 +418,7 @@ export function ImportDialog({ open, onOpenChange, initialSource }: Props) {
                         .filter(i => i.mediaType === 'movie')
                         .reduce((s, i) => s + totalPlays(i), 0)
                       return totalMoviePlays > counts.movies ? (
-                        <p className="text-[11px] text-muted-foreground/60">{totalMoviePlays} plays</p>
+                        <p className="text-[11px] text-muted-foreground">{totalMoviePlays} plays</p>
                       ) : null
                     })()}
                   </div>
@@ -431,10 +431,10 @@ export function ImportDialog({ open, onOpenChange, initialSource }: Props) {
                     <p className="text-sm font-medium">{counts.shows}</p>
                     <p className="text-[11px] text-muted-foreground">TV Shows</p>
                     {counts.episodes > 0 && (
-                      <p className="text-[11px] text-muted-foreground/60">{counts.episodes} unique episodes</p>
+                      <p className="text-[11px] text-muted-foreground">{counts.episodes} unique episodes</p>
                     )}
                     {counts.episodePlays > counts.episodes && (
-                      <p className="text-[11px] text-muted-foreground/60">{counts.episodePlays} plays incl. rewatches</p>
+                      <p className="text-[11px] text-muted-foreground">{counts.episodePlays} plays incl. rewatches</p>
                     )}
                   </div>
                 </div>

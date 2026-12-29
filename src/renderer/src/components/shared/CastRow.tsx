@@ -60,7 +60,7 @@ function CastCard({ member, seenIn, blurEpisodeCounts, onSelect }: {
           <p className="text-xs font-medium line-clamp-1 group-hover:text-primary transition-colors">{member.name}</p>
           <p className="text-xs text-muted-foreground line-clamp-1 leading-tight">{member.character}</p>
           {member.episodeCount != null && (
-            <SpoilerText blur={blurEpisodeCounts} className="text-[11px] text-muted-foreground/70 leading-tight block mt-0.5">
+            <SpoilerText blur={blurEpisodeCounts} className="text-[11px] text-muted-foreground leading-tight block mt-0.5">
               {member.episodeCount} ep{member.episodeCount !== 1 ? 's' : ''}
             </SpoilerText>
           )}

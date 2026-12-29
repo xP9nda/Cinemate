@@ -587,7 +587,7 @@ function RuleSummary({ rules }: { rules: ListRules }) {
               {meta?.label ?? r.field} {display}
             </Badge>
             {i < rules.rules.length - 1 && (
-              <span className="text-[10px] text-muted-foreground/60 uppercase">
+              <span className="text-[10px] text-muted-foreground uppercase">
                 {rules.combinator === 'all' ? 'and' : 'or'}
               </span>
             )}

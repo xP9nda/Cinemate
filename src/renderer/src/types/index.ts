@@ -1,9 +1,11 @@
+import type { Theme } from '../../../preload'
+
+export type { Theme }
 export type MediaType = 'movie' | 'tv' | 'anime'
 export type WatchStatus = 'watched' | 'watchlist' | 'in_progress' | 'dropped'
 export type RatingSystem = '10star' | '5star'
-export type Theme = 'dark' | 'light' | 'system'
 export type TimeFormat = '12h' | '24h'
-export type AccentColor = 'purple' | 'blue' | 'green' | 'orange' | 'pink' | 'red'
+export type AccentColor = 'purple' | 'indigo' | 'blue' | 'teal' | 'green' | 'yellow' | 'orange' | 'red' | 'pink' | 'gray'
 export type LogGroupBy = 'day' | 'week' | 'month' | 'year' | 'none'
 
 // TMDb types

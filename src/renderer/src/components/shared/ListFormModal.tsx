@@ -68,7 +68,7 @@ export function ListFormModal({
               <Label htmlFor="list-desc">
                 Description <span className="text-muted-foreground font-normal">(optional)</span>
               </Label>
-              <span className="text-[10px] text-muted-foreground/60">Markdown supported</span>
+              <span className="text-[10px] text-muted-foreground">Markdown supported</span>
             </div>
             <Textarea
               id="list-desc"

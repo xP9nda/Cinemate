@@ -245,9 +245,9 @@ export function Collection() {
                               {FORMAT_LABELS[item.format]}
                             </span>
                             {item.mediaType === 'movie' ? (
-                              <Film className="h-3 w-3 text-muted-foreground/50" />
+                              <Film className="h-3 w-3 text-muted-foreground" />
                             ) : (
-                              <Tv className="h-3 w-3 text-muted-foreground/50" />
+                              <Tv className="h-3 w-3 text-muted-foreground" />
                             )}
                             {item.films ? (
                               <PopoverTrigger asChild>

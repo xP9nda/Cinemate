@@ -91,10 +91,10 @@ const LogGroupStats = React.memo(function LogGroupStats({
   // Nothing to tally (e.g. only show-level plays with no stored runtime): keep the
   // old count so the header never goes blank.
   if (parts.length === 0) {
-    return <span className="text-muted-foreground/60">({entries.length})</span>
+    return <span className="text-muted-foreground">({entries.length})</span>
   }
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-normal normal-case tracking-normal text-muted-foreground/60">
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-normal normal-case tracking-normal text-muted-foreground">
       {parts}
     </span>
   )
@@ -609,7 +609,7 @@ export function Log() {
                   maxDate={dateTo ? new Date(dateTo + 'T12:00:00') : new Date()}
                   placeholder="Start date"
                 />
-                <span className="text-muted-foreground/50 text-xs select-none">to</span>
+                <span className="text-muted-foreground text-xs select-none">to</span>
                 <DatePicker
                   value={dateTo}
                   onChange={(day) => setFilter({ dateTo: day })}
@@ -666,7 +666,7 @@ export function Log() {
                       <span>{label}</span>
                       {showGroupStats
                         ? <LogGroupStats entries={entries} library={library} />
-                        : <span className="text-muted-foreground/60">({entries.length})</span>}
+                        : <span className="text-muted-foreground">({entries.length})</span>}
                     </h2>
                   )}
                   <div

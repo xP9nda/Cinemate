@@ -167,7 +167,7 @@ function MDBlock({ block, idx }: { block: MDBlock; idx: number }) {
       )
     case 'bq':
       return (
-        <blockquote className="border-l-2 border-border pl-3 text-muted-foreground/80 italic text-sm">
+        <blockquote className="border-l-2 border-border pl-3 text-muted-foreground italic text-sm">
           <Inline text={block.text} prefix={`${idx}`} />
         </blockquote>
       )

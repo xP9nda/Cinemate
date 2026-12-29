@@ -157,7 +157,7 @@ export function RuleEditor({ value, onChange }: RuleEditorProps) {
             <span className="text-muted-foreground">of these rules:</span>
           </div>
           {normalizeScope(value.scope).episodes && (
-            <p className="text-[11px] text-muted-foreground/80 leading-snug">
+            <p className="text-[11px] text-muted-foreground leading-snug">
               Episodes you've logged at least once are eligible. Rating, watched year, review and
               play-count rules are evaluated per episode.
             </p>

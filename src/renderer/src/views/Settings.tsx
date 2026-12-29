@@ -12,6 +12,7 @@ import type { CacheStats, CacheCategory } from '../lib/db'
 import { isOmdbKeyAccepted } from '../lib/omdb'
 import { parseBackup } from '../lib/importHelpers'
 import { getCountries, isApiKeyAccepted } from '../lib/tmdb'
+import { ACCENTS } from '../lib/theme'
 import { cn, countryName, countryOf, dayKey, fmtBytes, normalizeTag, pressable, shrinkAvatar } from '../lib/utils'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
@@ -285,8 +286,11 @@ export function Settings() {
               >
                 <SelectTrigger id="theme"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="dark">Dark</SelectItem>
                   <SelectItem value="light">Light</SelectItem>
+                  <SelectItem value="ash">Ash</SelectItem>
+                  <SelectItem value="dark">Dark</SelectItem>
+                  <SelectItem value="charcoal">Charcoal</SelectItem>
+                  <SelectItem value="black">Black</SelectItem>
                   <SelectItem value="system">System</SelectItem>
                 </SelectContent>
               </Select>
@@ -324,7 +328,7 @@ export function Settings() {
           <div className="space-y-2 pt-2">
             <Label>Accent Color</Label>
             <div className="flex flex-wrap gap-2">
-              {ACCENT_COLOR_OPTIONS.map((opt) => (
+              {ACCENT_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   onClick={() => updateSettings({ accentColor: opt.value })}
@@ -334,7 +338,7 @@ export function Settings() {
                       ? 'border-foreground scale-110'
                       : 'border-transparent hover:scale-105'
                   }`}
-                  style={{ backgroundColor: opt.color }}
+                  style={{ backgroundColor: ACCENTS[opt.value] }}
                   aria-label={opt.label}
                   aria-pressed={settings.accentColor === opt.value}
                 />
@@ -562,7 +566,7 @@ export function Settings() {
                 <ArrowDownToLine className="h-3.5 w-3.5" /> Import
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground/50 text-center -mt-1">
+            <p className="text-[11px] text-muted-foreground text-center -mt-1">
               Not affiliated with or endorsed by Letterboxd or Trakt.
             </p>
 
@@ -666,7 +670,7 @@ export function Settings() {
         {/* Footer */}
         <div className="text-center pb-4 space-y-1">
           <p className="text-xs text-muted-foreground">Cinemate v{__APP_VERSION__} &nbsp;|&nbsp; Powered by TMDb</p>
-          <p className="text-xs text-muted-foreground/60">Not affiliated with or endorsed by TMDb.</p>
+          <p className="text-xs text-muted-foreground">Not affiliated with or endorsed by TMDb.</p>
         </div>
       </div>
 
@@ -862,7 +866,7 @@ function SidebarSection() {
                     </button>
                   </div>
                   <Icon className={`h-4 w-4 flex-shrink-0 ${isHidden ? 'text-muted-foreground/40' : 'text-primary'}`} />
-                  <span className={`text-sm flex-1 ${isHidden ? 'text-muted-foreground/50 line-through' : ''}`}>
+                  <span className={`text-sm flex-1 ${isHidden ? 'text-muted-foreground line-through' : ''}`}>
                     {item.label}
                   </span>
                   <button
@@ -1018,7 +1022,7 @@ function TagsSection({
                 {isSaved && (
                   <button
                     onClick={() => removeCustomTag(tag)}
-                    className="text-primary/50 hover:text-destructive transition-colors ml-0.5 cursor-pointer"
+                    className="text-primary/80 hover:text-destructive transition-colors ml-0.5 cursor-pointer"
                     aria-label={`Remove tag ${tag}`}
                   >
                     <X className="h-3 w-3" />
@@ -1036,14 +1040,8 @@ function TagsSection({
   )
 }
 
-const ACCENT_COLOR_OPTIONS: { value: AccentColor; label: string; color: string }[] = [
-  { value: 'purple', label: 'Purple',  color: 'hsl(262, 33%, 66%)' },
-  { value: 'blue',   label: 'Blue',    color: 'hsl(210, 72%, 62%)' },
-  { value: 'green',  label: 'Green',   color: 'hsl(152, 58%, 52%)' },
-  { value: 'orange', label: 'Orange',  color: 'hsl(27, 85%, 62%)'  },
-  { value: 'pink',   label: 'Pink',    color: 'hsl(330, 62%, 65%)' },
-  { value: 'red',    label: 'Red',     color: 'hsl(0, 60%, 62%)'   },
-]
+const ACCENT_OPTIONS = (Object.keys(ACCENTS) as AccentColor[])
+  .map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }))
 
 const LOG_GROUP_OPTIONS: { value: LogGroupBy; label: string }[] = [
   { value: 'day', label: 'Day' },
@@ -1227,7 +1225,7 @@ function CacheSection() {
           ].map(({ id, label, desc, unit, value, min, max }) => (
             <div key={id} className="space-y-1">
               <label htmlFor={`ttl-${id}`} className="text-xs text-muted-foreground font-medium">{label}</label>
-              <p className="text-[10px] text-muted-foreground/70 leading-tight">{desc}</p>
+              <p className="text-[10px] text-muted-foreground leading-tight">{desc}</p>
               <div className="flex items-center gap-1.5">
                 <Input
                   id={`ttl-${id}`}
@@ -1342,7 +1340,7 @@ function CacheSection() {
                                   )}
                                 </div>
                                 <span className="text-[10px] text-muted-foreground tabular-nums flex-shrink-0">{fmtBytes(entry.bytes)}</span>
-                                <span className="text-[10px] text-muted-foreground/60 tabular-nums flex-shrink-0 w-8 text-right">{fmtExpiry(entry.expiresAt)}</span>
+                                <span className="text-[10px] text-muted-foreground tabular-nums flex-shrink-0 w-8 text-right">{fmtExpiry(entry.expiresAt)}</span>
                                 <button
                                   onClick={() => handleDeleteEntry(entry.key)}
                                   className="opacity-0 group-hover/entry:opacity-100 focus-visible:opacity-100 transition-opacity text-muted-foreground hover:text-destructive flex-shrink-0 cursor-pointer ml-1"

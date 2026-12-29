@@ -147,14 +147,14 @@ export function Person() {
                 <span className="flex items-center gap-1.5">
                   <Cake className="h-3.5 w-3.5 flex-shrink-0" />
                   {fmtDate(person.birthday, 'MMMM d, yyyy')}
-                  {age != null && !person.deathday && <span className="text-muted-foreground/70">(age {age})</span>}
+                  {age != null && !person.deathday && <span className="text-muted-foreground">(age {age})</span>}
                 </span>
               )}
               {person.deathday && (
                 <span className="flex items-center gap-1.5">
                   <Cross className="h-3.5 w-3.5 flex-shrink-0" />
                   {fmtDate(person.deathday, 'MMMM d, yyyy')}
-                  {age != null && <span className="text-muted-foreground/70">(aged {age})</span>}
+                  {age != null && <span className="text-muted-foreground">(aged {age})</span>}
                 </span>
               )}
               {person.place_of_birth && (

@@ -204,7 +204,7 @@ function PersonCard({ person }: { person: TMDbPerson }) {
         <p className="text-xs text-muted-foreground truncate">{person.known_for_department}</p>
         {/* The titles TMDb thinks they're best known for - far more identifying
             than a bare department when several people share a name. */}
-        {knownFor && <p className="text-[11px] text-muted-foreground/70 truncate" title={knownFor}>{knownFor}</p>}
+        {knownFor && <p className="text-[11px] text-muted-foreground truncate" title={knownFor}>{knownFor}</p>}
       </div>
     </button>
   )

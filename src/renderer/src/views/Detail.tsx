@@ -617,7 +617,7 @@ export function Detail() {
                     <DatabaseZap className="h-3.5 w-3.5 mt-0.5" />
                     <div className="min-w-0">
                       <p className="font-medium">Reset Cache</p>
-                      <p className="text-xs text-destructive/70 mt-0.5 tabular-nums">{fmtBytes(cacheUsage.bytes)}</p>
+                      <p className="text-xs text-destructive mt-0.5 tabular-nums">{fmtBytes(cacheUsage.bytes)}</p>
                     </div>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -637,7 +637,7 @@ export function Detail() {
                 </div>
                 <Progress value={progressPct} />
                 {(watched.minutes > 0 || totalTimeInvested > 0) && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/85 pt-1">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground pt-1">
                     {watched.minutes > 0 && (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -645,7 +645,7 @@ export function Detail() {
                             <Clock className="h-3 w-3" />
                             <span className="tabular-nums">{fmtRuntime(watched.minutes)} watched</span>
                             {totalRuntime > 0 && (
-                              <span className="text-muted-foreground/60">/ {fmtRuntime(totalRuntime)}</span>
+                              <span className="text-muted-foreground">/ {fmtRuntime(totalRuntime)}</span>
                             )}
                           </span>
                         </TooltipTrigger>
@@ -661,7 +661,7 @@ export function Detail() {
                             <Repeat2 className="h-3 w-3" />
                             <span className="tabular-nums">{fmtRuntime(totalTimeInvested)} total</span>
                             {rewatchPlays > 0 && (
-                              <span className="text-muted-foreground/60">({rewatchPlays} rewatch{rewatchPlays === 1 ? '' : 'es'})</span>
+                              <span className="text-muted-foreground">({rewatchPlays} rewatch{rewatchPlays === 1 ? '' : 'es'})</span>
                             )}
                           </span>
                         </TooltipTrigger>
@@ -671,7 +671,7 @@ export function Detail() {
                       </Tooltip>
                     )}
                     {watched.minutes > 0 && watched.minutes < totalRuntime && (
-                      <span className="text-muted-foreground/70">{fmtRuntime(totalRuntime - watched.minutes)} remaining</span>
+                      <span className="text-muted-foreground">{fmtRuntime(totalRuntime - watched.minutes)} remaining</span>
                     )}
                   </div>
                 )}
@@ -888,7 +888,7 @@ export function Detail() {
                                 </span>
                               )}
                               {watchedInSeason > 0 && seasonWatchedRuntime > 0 && (
-                                <span className="text-primary/80 tabular-nums">
+                                <span className="text-primary tabular-nums">
                                   {fmtRuntime(seasonWatchedRuntime)} watched
                                 </span>
                               )}
@@ -1177,7 +1177,7 @@ function CrewCredits({ groups, onSelect }: { groups: CrewGroup[]; onSelect: (per
         >
           <Clapperboard className="h-3.5 w-3.5 flex-shrink-0" />
           <span className="truncate max-w-[13rem]">{leadNames}</span>
-          {others > 0 && <span className="text-muted-foreground/60 flex-shrink-0">+{others}</span>}
+          {others > 0 && <span className="text-muted-foreground flex-shrink-0">+{others}</span>}
           <ChevronDown className="h-3 w-3 flex-shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>
@@ -1185,13 +1185,13 @@ function CrewCredits({ groups, onSelect }: { groups: CrewGroup[]; onSelect: (per
         <dl className="space-y-2">
           {groups.map((group) => (
             <div key={group.label}>
-              <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+              <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                 {group.label}
               </dt>
               <dd className="text-xs leading-snug break-words">
                 {group.people.map((person, i) => (
                   <React.Fragment key={person.id}>
-                    {i > 0 && <span className="text-muted-foreground/60">, </span>}
+                    {i > 0 && <span className="text-muted-foreground">, </span>}
                     <button
                       onClick={() => { setOpen(false); onSelect(person.id) }}
                       className="text-left text-foreground hover:text-primary hover:underline cursor-pointer"
@@ -1407,7 +1407,7 @@ const EpisodeRow = memo(function EpisodeRow({
                     onClick={() => { onViewPlays(ep); setReplayOpen(false) }}
                   >
                     <p className="font-medium">Remove a specific play</p>
-                    <p className="text-xs text-destructive/70 mt-0.5">View all {playsCount} plays and remove one</p>
+                    <p className="text-xs text-destructive mt-0.5">View all {playsCount} plays and remove one</p>
                   </button>
                 )}
                 <button
@@ -1415,7 +1415,7 @@ const EpisodeRow = memo(function EpisodeRow({
                   onClick={handleRemovePlays}
                 >
                   <p className="font-medium">Remove all plays</p>
-                  <p className="text-xs text-destructive/70 mt-0.5">Mark as unwatched and clear history</p>
+                  <p className="text-xs text-destructive mt-0.5">Mark as unwatched and clear history</p>
                 </button>
               </>
             )}

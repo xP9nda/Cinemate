@@ -193,7 +193,7 @@ export function LogEntryModal({
                     type="button"
                     onClick={() => removeTag(tag)}
                     aria-label={`Remove tag ${tag}`}
-                    className="text-primary/60 hover:text-primary transition-colors ml-0.5"
+                    className="text-primary/80 hover:text-primary transition-colors ml-0.5"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -221,7 +221,7 @@ export function LogEntryModal({
                     onKeyDown={handleNewTagKeyDown}
                     onBlur={() => commitTag(newTagInput)}
                     placeholder="tag name..."
-                    className="w-20 text-xs bg-transparent outline-none text-foreground placeholder:text-muted-foreground/50"
+                    className="w-20 text-xs bg-transparent outline-none text-foreground placeholder:text-muted-foreground"
                   />
                   <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={closeTagInput} aria-label="Cancel new tag" className="text-muted-foreground hover:text-foreground transition-colors">
                     <X className="h-3 w-3" />

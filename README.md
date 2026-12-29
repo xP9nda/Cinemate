@@ -22,7 +22,7 @@ A personal movie & TV tracking desktop app built with Electron, React, and Tailw
 - **Statistics**: charts and insights into your watching habits (via Recharts)
 - **Import**: bring in your history from Letterboxd exports, Trakt exports, or CSV files
 - **Spoiler protection**: hide episode titles, descriptions, ratings, and cast episode counts until you're caught up
-- **Customizable**: light/dark/system themes, six accent colors, 10-star or 5-star ratings, 12h/24h time, and custom tags
+- **Customizable**: light, dark, ash, charcoal and black themes, ten accent colors, 10-star or 5-star ratings, 12h/24h time, and custom tags
 
 ---
 
@@ -85,8 +85,8 @@ You can change the API key and other options later in **Settings**.
 
 Most of how Cinemate looks and behaves is configurable under **Settings**:
 
-- **Theme**: light, dark, or follow your system
-- **Accent color**: purple, blue, green, orange, pink, or red
+- **Theme**: light, ash, dark, charcoal, black, or follow your system
+- **Accent color**: ten presets. Shades are adjusted where text would be hard to read
 - **Rating system**: 10-star or 5-star
 - **Time format**: 12-hour or 24-hour
 - **Country**: which streaming services, age ratings and release dates title pages show

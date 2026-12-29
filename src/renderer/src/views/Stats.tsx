@@ -27,15 +27,15 @@ import { Button } from '../components/ui/button'
 import type { LibraryEntry } from '../types'
 
 const COLORS = {
-  primary: 'hsl(262 33% 66%)',
-  teal: 'hsl(176 53% 55%)',
-  warning: 'hsl(44 84% 59%)',
-  success: 'hsl(155 60% 60%)',
-  info: 'hsl(205 60% 66%)',
-  muted: 'hsl(249 11% 45%)',
-  card: 'hsl(228 25% 18%)',
-  border: 'hsl(228 20% 24%)',
-  fg: 'hsl(250 29% 91%)'
+  primary: 'hsl(var(--primary))',
+  teal: 'hsl(var(--teal))',
+  warning: 'hsl(var(--warning))',
+  success: 'hsl(var(--success))',
+  info: 'hsl(var(--info))',
+  muted: 'hsl(var(--muted-foreground))',
+  card: 'hsl(var(--card))',
+  border: 'hsl(var(--border))',
+  fg: 'hsl(var(--foreground))'
 }
 
 const TOOLTIP_STYLE: React.CSSProperties = {
@@ -474,7 +474,7 @@ export function Stats() {
           <section className="space-y-3">
             <CategoryHeader title="Watching pace" />
             <div className="space-y-1.5">
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 font-medium px-0.5">On days with activity</p>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium px-0.5">On days with activity</p>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <StatBox icon={CalendarDays} label="Active days" value={activeDays} tone="teal" />
                 {totalMinutes > 0 && (
@@ -490,7 +490,7 @@ export function Stats() {
             </div>
             {totalPeriodDays > 0 && (totalMinutes > 0 || periodEpisodes > 0) && (
               <div className="space-y-1.5">
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 font-medium px-0.5">
+                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium px-0.5">
                   Across all {totalPeriodDays.toLocaleString()} days
                 </p>
                 <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
@@ -572,7 +572,7 @@ export function Stats() {
                           labelStyle={TOOLTIP_LABEL_STYLE}
                           itemStyle={TOOLTIP_ITEM_STYLE}
                           labelFormatter={(r: number) => fmtRating(r, settings.ratingSystem)}
-                          cursor={cursorFill('44 84% 59%')}
+                          cursor={cursorFill('var(--warning)')}
                         />
                         {avgRating != null && (
                           <ReferenceLine x={Math.round(avgRating)} stroke={COLORS.warning} strokeDasharray="3 3" label={{ value: 'avg', fill: COLORS.warning, fontSize: 10 }} />
@@ -719,7 +719,7 @@ export function Stats() {
                                       </div>
                                       <div className="flex items-baseline gap-1.5 flex-shrink-0 tabular-nums">
                                         <span className="text-sm font-semibold">{d.value}</span>
-                                        <span className="text-[10px] text-muted-foreground/70">{pct}%</span>
+                                        <span className="text-[10px] text-muted-foreground">{pct}%</span>
                                       </div>
                                     </div>
                                     <div className="h-1 rounded-full bg-secondary/60 overflow-hidden">
@@ -768,7 +768,7 @@ export function Stats() {
                             contentStyle={TOOLTIP_STYLE}
                             labelStyle={TOOLTIP_LABEL_STYLE}
                             itemStyle={TOOLTIP_ITEM_STYLE}
-                            cursor={cursorFill('205 60% 66%')}
+                            cursor={cursorFill('var(--info)')}
                           />
                           <Bar dataKey="count" name="Titles" fill="url(#decadeBarFill)" radius={[4, 4, 0, 0]} />
                         </BarChart>
@@ -854,7 +854,7 @@ export function Stats() {
                       contentStyle={TOOLTIP_STYLE}
                       labelStyle={TOOLTIP_LABEL_STYLE}
                       itemStyle={TOOLTIP_ITEM_STYLE}
-                      cursor={cursorFill('176 53% 55%')}
+                      cursor={cursorFill('var(--teal)')}
                     />
                     <Bar dataKey="count" name="Log entries" fill="url(#activityBarFill)" radius={[4, 4, 0, 0]} />
                   </BarChart>
@@ -1354,12 +1354,12 @@ export function RankBadge({ rank }: { rank: number }) {
         'flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold flex-shrink-0 tabular-nums',
         rank === 0 ? 'bg-warning/15 text-warning ring-1 ring-warning/25'
         : rank === 1 ? 'bg-muted-foreground/15 text-foreground/80 ring-1 ring-muted-foreground/20'
-        : 'bg-amber-500/10 text-amber-500/90 ring-1 ring-amber-500/20'
+        : 'bg-warning/10 text-warning ring-1 ring-warning/20'
       )}>{rank + 1}</span>
     )
   }
   return (
-    <span className="text-sm font-semibold w-6 text-center flex-shrink-0 tabular-nums text-muted-foreground/50">
+    <span className="text-sm font-semibold w-6 text-center flex-shrink-0 tabular-nums text-muted-foreground">
       {rank + 1}
     </span>
   )

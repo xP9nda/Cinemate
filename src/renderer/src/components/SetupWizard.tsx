@@ -238,7 +238,7 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
         <Button className="w-full gap-2" size="lg" onClick={onNext}>
           Get Started <ArrowRight className="h-4 w-4" />
         </Button>
-        <p className="text-xs text-muted-foreground/50">Takes about a minute to set up</p>
+        <p className="text-xs text-muted-foreground">Takes about a minute to set up</p>
       </div>
     </div>
   )

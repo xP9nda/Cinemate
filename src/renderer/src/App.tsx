@@ -22,7 +22,8 @@ import { Person } from './views/Person'
 import { Collection } from './views/Collection'
 import { Donate } from './views/Donate'
 import { SetupWizard } from './components/SetupWizard'
-import { applyTheme, useStore } from './lib/store'
+import { useStore } from './lib/store'
+import { applyTheme } from './lib/theme'
 import { initUpdaterBridge } from './lib/updater'
 
 export function App() {
@@ -48,7 +49,10 @@ export function App() {
   // The "System" theme follows the computer's, also when that changes later.
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = () => applyTheme(useStore.getState().settings.theme)
+    const onChange = () => {
+      const { theme, accentColor } = useStore.getState().settings
+      applyTheme(theme, accentColor)
+    }
     media.addEventListener('change', onChange)
     return () => media.removeEventListener('change', onChange)
   }, [])
@@ -107,7 +111,7 @@ export function App() {
       )}
       <Toaster
         position="bottom-right"
-        theme={theme}
+        theme={theme === 'light' || theme === 'system' ? theme : 'dark'}
         toastOptions={{
           style: {
             background: 'hsl(var(--popover))',

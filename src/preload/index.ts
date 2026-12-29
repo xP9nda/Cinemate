@@ -9,16 +9,23 @@ export type UpdaterEvent =
   | { type: 'downloaded'; version: string }
   | { type: 'error'; message: string }
 
+export type Theme = 'dark' | 'ash' | 'charcoal' | 'black' | 'light' | 'system'
+
+const argument = (name: string): string | undefined =>
+  process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+
 const api = {
   meta: {
-    setTheme: (theme: 'dark' | 'light' | 'system') => ipcRenderer.invoke('meta:setTheme', theme)
+    // As saved when the window opened.
+    theme: (argument('theme') ?? 'dark') as Theme,
+    setTheme: (theme: Theme) => ipcRenderer.invoke('meta:setTheme', theme)
   },
   shell: {
     openDataFolder: () => ipcRenderer.invoke('shell:openDataFolder')
   },
   app: {
     // The computer's country, two letters. Empty when Windows doesn't say.
-    country: process.argv.find((arg) => arg.startsWith('--country='))?.slice('--country='.length) ?? '',
+    country: argument('country') ?? '',
     onFlushPending: (cb: () => void) => {
       const handler = (): void => cb()
       ipcRenderer.on('app:flush-pending', handler)

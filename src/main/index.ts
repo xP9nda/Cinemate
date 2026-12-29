@@ -3,6 +3,7 @@ import { join, dirname, resolve, sep, isAbsolute } from 'path'
 import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync, copyFileSync, rmSync, rmdirSync, renameSync, openSync, fsyncSync, closeSync } from 'fs'
 import { readdir, stat, unlink } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import type { Theme } from '../preload'
 import { initUpdater, checkForUpdatesOnStartup } from './updater'
 
 // Every copy of the app keeps the whole library in memory, so a second one would
@@ -27,7 +28,7 @@ function metaPath(): string {
   return join(app.getPath('userData'), 'meta.json')
 }
 
-interface Meta { dataDir?: string; theme?: 'dark' | 'light' | 'system' }
+interface Meta { dataDir?: string; theme?: Theme }
 
 // Read once: every storage call needs the data folder. A failed read isn't kept, or a
 // file that is locked for a moment would hide a moved library until the next start.
@@ -194,20 +195,45 @@ ipcMain.handle('storage:migrateDataDir', (_, newDir: string) => {
 
 ipcMain.handle('storage:deleteDataDir', () => removeDataFrom(getDataDir()))
 
-ipcMain.handle('meta:setTheme', (_, theme: 'dark' | 'light' | 'system') => {
-  if (theme !== 'dark' && theme !== 'light' && theme !== 'system') return
-  nativeTheme.themeSource = theme
-  if (theme !== loadMeta().theme) saveMeta({ theme })
+ipcMain.handle('meta:setTheme', (_, theme: Theme) => {
+  if (theme === savedTheme() || !isTheme(theme)) return
+  saveMeta({ theme })
+  followTheme()
 })
 
 // ─── Window creation ─────────────────────────────────────────────────────────
 
-// The page's --background, --foreground and --muted-foreground (globals.css), for what
-// is drawn around it: the window before the first paint, and the window buttons.
-function windowColors(): { background: string; glyph: string; dimGlyph: string } {
-  return nativeTheme.shouldUseDarkColors
-    ? { background: '#181b25', glyph: '#e4e1ef', dimGlyph: '#6a667f' }
-    : { background: '#f6f6f9', glyph: '#1b1929', dimGlyph: '#838099' }
+// Each theme's --background, --foreground and --muted-foreground (globals.css), for what
+// is drawn around the page: the window before the first paint, and the window buttons.
+const WINDOW_COLORS: Record<Exclude<Theme, 'system'>, { background: string; glyph: string; dimGlyph: string }> = {
+  dark: { background: '#181b25', glyph: '#e4e1ef', dimGlyph: '#9c99ad' },
+  ash: { background: '#292929', glyph: '#f2f2f2', dimGlyph: '#b3b3b3' },
+  charcoal: { background: '#1a1a1a', glyph: '#ededed', dimGlyph: '#a1a1a1' },
+  black: { background: '#000000', glyph: '#ededed', dimGlyph: '#999999' },
+  light: { background: '#f6f6f9', glyph: '#1b1929', dimGlyph: '#68647d' }
+}
+
+function isTheme(theme: unknown): theme is Theme {
+  return theme === 'system' || (typeof theme === 'string' && Object.hasOwn(WINDOW_COLORS, theme))
+}
+
+// Dark is the default in the settings.
+function savedTheme(): Theme {
+  const { theme } = loadMeta()
+  return isTheme(theme) ? theme : 'dark'
+}
+
+function windowColors(): (typeof WINDOW_COLORS)['dark'] {
+  const theme = savedTheme()
+  return WINDOW_COLORS[theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme]
+}
+
+// Also what the page gets for prefers-color-scheme.
+function followTheme(): void {
+  const theme = savedTheme()
+  nativeTheme.themeSource = theme === 'light' || theme === 'system' ? theme : 'dark'
+  // Going from one dark theme to another changes nothing for nativeTheme, so it stays silent.
+  for (const win of BrowserWindow.getAllWindows()) win.setTitleBarOverlay?.(buttonColors(win.isFocused()))
 }
 
 // See-through, so the title bar itself is the background of the buttons. Electron still
@@ -231,7 +257,7 @@ function createWindow(): void {
     icon: join(__dirname, '../../resources/icon.ico'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: [`--country=${app.getLocaleCountryCode()}`],
+      additionalArguments: [`--country=${app.getLocaleCountryCode()}`, `--theme=${savedTheme()}`],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -306,8 +332,7 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // Also what the page gets for prefers-color-scheme. Dark is the default in the settings.
-  nativeTheme.themeSource = loadMeta().theme ?? 'dark'
+  followTheme()
 
   initUpdater()
   createWindow()

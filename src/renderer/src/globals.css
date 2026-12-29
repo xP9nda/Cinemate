@@ -12,28 +12,78 @@
     --popover: 228 25% 18%;
     --popover-foreground: 250 29% 91%;
     --primary: 262 33% 66%;          /* #9b8ec4 lavender */
-    --primary-foreground: 228 22% 12%;
+    --primary-foreground: var(--background);
     --secondary: 228 21% 21%;        /* #2a2d3e */
     --secondary-foreground: 250 29% 91%;
     --muted: 228 21% 21%;
-    --muted-foreground: 249 11% 45%; /* #6a677f */
+    --muted-foreground: 249 11% 64%;
     --accent: 262 33% 66%;
-    --accent-foreground: 228 22% 12%;
-    --destructive: 0 62% 66%;        /* #e07070 */
+    --accent-foreground: var(--background);
+    --destructive: 0 62% 73%;
     --destructive-foreground: 250 29% 91%;
     --border: 228 20% 24%;
     --input: 228 21% 21%;
     --ring: 262 33% 66%;
     --radius: 0.75rem;
     --teal: 176 53% 55%;             /* #4ecdc4 */
-    --teal-foreground: 228 22% 12%;
+    --teal-foreground: var(--background);
     --success: 155 60% 60%;          /* #56d9a0 */
     --warning: 44 84% 59%;           /* #f0c040 */
-    --info: 205 60% 66%;             /* #70b8e0 */
+    --info: 205 60% 67%;
 
     /* Sidebar */
     --sidebar-width: 220px;
     --titlebar-height: env(titlebar-area-height, 32px); /* set in src/main/index.ts */
+  }
+
+  /* Neutral dark themes. theme.test.ts checks the contrast of every theme, and
+     src/main/index.ts repeats some of these colors for the window itself. */
+  .ash {
+    --background: 0 0% 16%;
+    --foreground: 0 0% 95%;
+    --card: 0 0% 19%;
+    --card-foreground: 0 0% 95%;
+    --popover: 0 0% 19%;
+    --popover-foreground: 0 0% 95%;
+    --secondary: 0 0% 23%;
+    --secondary-foreground: 0 0% 95%;
+    --muted: 0 0% 23%;
+    --muted-foreground: 0 0% 70%;
+    --border: 0 0% 29%;
+    --input: 0 0% 23%;
+    --destructive: 0 75% 79%;
+    --teal: 176 53% 60%;
+    --info: 205 65% 73%;
+  }
+
+  .charcoal {
+    --background: 0 0% 10%;
+    --foreground: 0 0% 93%;
+    --card: 0 0% 13%;
+    --card-foreground: 0 0% 93%;
+    --popover: 0 0% 13%;
+    --popover-foreground: 0 0% 93%;
+    --secondary: 0 0% 17%;
+    --secondary-foreground: 0 0% 93%;
+    --muted: 0 0% 17%;
+    --muted-foreground: 0 0% 63%;
+    --border: 0 0% 22%;
+    --input: 0 0% 17%;
+  }
+
+  .black {
+    --background: 0 0% 0%;
+    --foreground: 0 0% 93%;
+    --card: 0 0% 7%;
+    --card-foreground: 0 0% 93%;
+    --popover: 0 0% 7%;
+    --popover-foreground: 0 0% 93%;
+    --secondary: 0 0% 12%;
+    --secondary-foreground: 0 0% 93%;
+    --muted: 0 0% 12%;
+    --muted-foreground: 0 0% 60%;
+    --border: 0 0% 17%;
+    --input: 0 0% 12%;
   }
 
   .light {
@@ -48,14 +98,18 @@
     --secondary: 250 20% 93%;
     --secondary-foreground: 249 25% 13%;
     --muted: 250 20% 93%;
-    --muted-foreground: 249 11% 55%;
+    --muted-foreground: 249 11% 44%;
     --accent: 262 33% 55%;
     --accent-foreground: 0 0% 100%;
-    --destructive: 0 62% 55%;
+    --destructive: 0 62% 44%;
     --destructive-foreground: 0 0% 100%;
     --border: 250 20% 88%;
     --input: 250 20% 93%;
     --ring: 262 33% 55%;
+    --teal: 176 53% 27%;
+    --success: 155 60% 26%;
+    --warning: 44 84% 25%;
+    --info: 205 60% 36%;
   }
 
   * {
@@ -162,6 +216,17 @@
   }
   .spoiler-blur.revealed {
     filter: blur(0);
+  }
+
+  /* Posters fade to black in the light theme too, so what is written on them needs light shades. */
+  .light .from-black,
+  .light .bg-black\/55 {
+    --primary: var(--primary-on-poster);
+    --teal: 176 53% 55%;
+    --success: 155 60% 60%;
+    --warning: 44 84% 59%;
+    --info: 205 60% 67%;
+    --destructive: 0 62% 73%;
   }
 
   /* Stat card */

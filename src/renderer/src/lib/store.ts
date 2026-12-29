@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, CollectionEntry, AccentColor, Theme, WatchStatus, RatingSystem, TMDbSeason } from '../types'
+import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, CollectionEntry, WatchStatus, RatingSystem, TMDbSeason } from '../types'
 import * as db from './db'
+import { applyTheme } from './theme'
 import { setApiKey, setCountry, setTTL } from './tmdb'
 import { mediaIdsOf } from './collection'
 import { computeRuleItemIds, arraysEqualSet } from './rulesEngine'
@@ -263,8 +264,7 @@ export const useStore = create<AppStore>()((set, get) => {
       setApiKey(settings.apiKey)
       setTTL(settings.cacheTTL)
       setCountry(countryOf(settings))
-      applyTheme(settings.theme)
-      applyAccentColor(settings.accentColor)
+      applyTheme(settings.theme, settings.accentColor)
 
       const watchHistory = data.watchHistory.sort((a, b) => b.watchedAt - a.watchedAt)
       let entries = data.library
@@ -307,8 +307,10 @@ export const useStore = create<AppStore>()((set, get) => {
       if (patch.apiKey !== undefined) setApiKey(patch.apiKey)
       if (patch.cacheTTL !== undefined) setTTL(patch.cacheTTL)
       if ('country' in patch) setCountry(countryOf(get().settings))
-      if (patch.theme !== undefined) applyTheme(patch.theme)
-      if (patch.accentColor !== undefined) applyAccentColor(patch.accentColor)
+      if (patch.theme !== undefined || patch.accentColor !== undefined) {
+        const { theme, accentColor } = get().settings
+        applyTheme(theme, accentColor)
+      }
     },
 
     // Switch rating scale and convert everything measured in it: each title's ratings
@@ -652,31 +654,3 @@ export const useStore = create<AppStore>()((set, get) => {
     removeListItem: (list, itemId) => media.removeListItem(list, itemId),
   }
 })
-
-const ACCENT_COLORS: Record<string, { primary: string; foreground: string }> = {
-  purple: { primary: '262 33% 66%', foreground: '228 22% 12%' },
-  blue:   { primary: '210 72% 62%', foreground: '228 22% 12%' },
-  green:  { primary: '152 58% 52%', foreground: '228 22% 12%' },
-  orange: { primary: '27 85% 62%',  foreground: '228 22% 12%' },
-  pink:   { primary: '330 62% 65%', foreground: '228 22% 12%' },
-  red:    { primary: '0 60% 62%',   foreground: '228 22% 12%' },
-}
-
-function applyAccentColor(color: AccentColor): void {
-  const root = document.documentElement
-  const accent = ACCENT_COLORS[color] ?? ACCENT_COLORS.purple
-  root.style.setProperty('--primary', accent.primary)
-  root.style.setProperty('--accent', accent.primary)
-  root.style.setProperty('--ring', accent.primary)
-  root.style.setProperty('--primary-foreground', accent.foreground)
-  root.style.setProperty('--accent-foreground', accent.foreground)
-}
-
-/** Show a theme, and let the main process know so the next start opens in it (no white or dark flash). */
-export function applyTheme(theme: Theme): void {
-  const root = document.documentElement
-  const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-  root.classList.toggle('dark', dark)
-  root.classList.toggle('light', !dark)
-  window.electron.meta.setTheme(theme).catch(() => { /* only costs a flash */ })
-}

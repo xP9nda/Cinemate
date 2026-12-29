@@ -44,7 +44,7 @@ export function MediaStatsBar({ stats, emphasizeRemaining = false, className }: 
         </span>
       )}
       {!runtimeResolved ? (
-        <span className="inline-flex items-center gap-1 text-muted-foreground/70">
+        <span className="inline-flex items-center gap-1 text-muted-foreground">
           <Loader2 className="h-3 w-3 animate-spin" />
           Calculating runtime...
         </span>
@@ -56,7 +56,7 @@ export function MediaStatsBar({ stats, emphasizeRemaining = false, className }: 
               {remainingRuntime > 0 ? `${fmtRuntime(remainingRuntime)} remaining` : 'Caught up'}
             </span>
             {watchedRuntime > 0 && (
-              <span className="text-primary/80 tabular-nums">{fmtRuntime(watchedRuntime)} watched</span>
+              <span className="text-primary tabular-nums">{fmtRuntime(watchedRuntime)} watched</span>
             )}
             <span className="tabular-nums">{pct}% complete</span>
           </>
@@ -70,7 +70,7 @@ export function MediaStatsBar({ stats, emphasizeRemaining = false, className }: 
                 or nothing-watched tabs they'd just echo the total. */}
             {partial && (
               <>
-                <span className="text-primary/80 tabular-nums">{fmtRuntime(watchedRuntime)} watched</span>
+                <span className="text-primary tabular-nums">{fmtRuntime(watchedRuntime)} watched</span>
                 <span className="tabular-nums">{fmtRuntime(remainingRuntime)} remaining</span>
                 <span className="inline-flex items-center gap-1 font-medium text-primary tabular-nums">
                   {pct}% complete
