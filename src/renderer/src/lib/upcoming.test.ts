@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { LibraryEntry, TMDbMovie } from '../types'
 import { buildLibEntry } from './mediaActions'
-import { comingUp, groupByDay, nextEpisode, nextRelease, type Known } from './upcoming'
+import { comingUp, groupByDay, inRange, nextEpisode, nextRelease, RANGES, type Coming, type Known } from './upcoming'
 
 vi.mock('./db')
 
@@ -68,11 +68,31 @@ it('groups what is still to come by the local day', () => {
   add('episode seen', 'tv', 'in_progress', '2026-12-29')
   Object.values(library).at(-1)!.tvProgress = { '2:5': { watchedAt: '2026-12-29T19:00:00', rating: null, note: '' } }
 
-  expect(groupByDay(comingUp(library, known)).map(([heading, items]) => [heading, ...items.map((i) => i.entry.title)])).toEqual([
+  const titles = (items: Coming[]): string[][] =>
+    groupByDay(items).map(([heading, group]) => [heading, ...group.map((i) => i.entry.title)])
+  const all = comingUp(library, known)
+  expect(all.hidden).toEqual([])
+  expect(titles(all.shown)).toEqual([
     ['Today', 'tonight'],
     ['Tomorrow', 'a', 'b'],
     ['Thursday, December 31', 'soon'],
     ['Friday, January 1, 2027', 'new year'],
     ['No date yet', 'no date'],
   ])
+
+  for (const e of Object.values(library)) e.hiddenFromComingUp = ['a', 'no date', 'ended', 'aired'].includes(e.title)
+  const { shown, hidden } = comingUp(library, known)
+  expect(titles(shown).flat()).not.toEqual(expect.arrayContaining(['a']))
+  expect(shown).toHaveLength(4)
+  expect(titles(hidden)).toEqual([['Tomorrow', 'a'], ['No date yet', 'no date'], ['Nothing announced', 'aired', 'ended']])
+})
+
+it('puts a day in the ranges it falls in', () => {
+  const ranges = (day?: string): string[] => RANGES.filter((r) => inRange(day, r))
+  expect(ranges('2026-12-29')).toEqual(['all', 'week', 'month'])
+  expect(ranges('2027-01-04')).toEqual(['all', 'week', 'month'])
+  expect(ranges('2027-01-05')).toEqual(['all', 'month'])
+  expect(ranges('2027-01-28')).toEqual(['all', 'later'])
+  expect(ranges('')).toEqual(['all', 'undated'])
+  expect(ranges()).toEqual(['all'])
 })

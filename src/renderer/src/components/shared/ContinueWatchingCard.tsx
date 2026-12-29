@@ -26,6 +26,9 @@ interface NextEpInfo {
   airDate: string | null
 }
 
+/** A round button in the corner of a poster, there while the pointer is on the card. */
+export const POSTER_BUTTON = 'absolute top-2 z-10 h-7 w-7 rounded-full border-2 border-white/50 bg-black/50 backdrop-blur-sm flex items-center justify-center transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:border-destructive hover:bg-destructive/40 cursor-pointer'
+
 interface ContinueWatchingCardProps {
   entry: LibraryEntry
   onNavigate: (path: string, extraState?: Record<string, unknown>) => void
@@ -163,7 +166,7 @@ export function ContinueWatchingCard({ entry, onNavigate, width = 144 }: Continu
           {/* Drop show - revealed on hover, tailored to the Up Next schema */}
           <HoverTooltip label="Drop show">
             <button
-              className="absolute top-2 left-2 z-10 h-7 w-7 rounded-full border-2 border-white/50 bg-black/50 backdrop-blur-sm flex items-center justify-center transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:border-destructive hover:bg-destructive/40 cursor-pointer"
+              className={cn(POSTER_BUTTON, 'left-2')}
               onClick={handleDrop}
               aria-label={`Drop ${entry.title}`}
             >

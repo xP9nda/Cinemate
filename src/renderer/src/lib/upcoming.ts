@@ -43,22 +43,44 @@ export function nextRelease(film: Parameters<typeof comingRelease>[0]): Upcoming
   return { askAgain: inDays(day && day <= inDays(30) ? 1 : 7), day, release: day && how }
 }
 
-const canComeUp = (e: LibraryEntry): boolean =>
+export const canComeUp = (e: LibraryEntry): boolean =>
   e.mediaType === 'movie' ? e.status === 'watchlist' : e.status !== 'dropped'
 
 export interface Coming { entry: LibraryEntry; next: Upcoming }
 
-/** What is still to come and not watched yet, in order. Films without a date are last. */
-export function comingUp(library: Record<string, LibraryEntry>, known: Known): Coming[] {
-  const rank = ({ entry, next }: Coming): string => `${next.day || '9999'} ${entry.title}`
-  return Object.values(library)
+// By day, then films without a date, then titles with nothing announced.
+const rank = ({ entry, next }: Coming): string => `${next.day || (next.day === '' ? '9998' : '9999')} ${entry.title}`
+
+/** What is still to come and not watched yet, in order, with the titles the user hid kept apart. */
+export function comingUp(library: Record<string, LibraryEntry>, known: Known): { shown: Coming[]; hidden: Coming[] } {
+  const entries = Object.values(library)
+  const coming = entries
     .map((entry) => ({ entry, next: known[entry.id] }))
     .filter(({ entry, next }) => next?.day !== undefined && canComeUp(entry)
       && (!next.day || next.day >= dayKey()) && !entry.tvProgress?.[next.episode ?? '']?.watchedAt)
-    .sort((a, b) => rank(a).localeCompare(rank(b)))
+  const nextOf = new Map(coming.map(({ entry, next }) => [entry.id, next]))
+  const inOrder = (items: Coming[]): Coming[] => items.sort((a, b) => rank(a).localeCompare(rank(b)))
+  return {
+    shown: inOrder(coming.filter(({ entry }) => !entry.hiddenFromComingUp)),
+    // Also those with nothing announced, or they could not be shown again.
+    hidden: inOrder(entries
+      .filter((e) => e.hiddenFromComingUp)
+      .map((entry) => ({ entry, next: nextOf.get(entry.id) ?? { askAgain: '' } }))),
+  }
+}
+
+export const RANGES = ['all', 'week', 'month', 'later', 'undated'] as const
+export type Range = typeof RANGES[number]
+
+export function inRange(day: string | undefined, range: Range): boolean {
+  if (range === 'all') return true
+  if (!day) return range === 'undated' && day === ''
+  if (range === 'later') return day >= inDays(30)
+  return range !== 'undated' && day < inDays(range === 'week' ? 7 : 30)
 }
 
 function dayHeading(day: string | undefined): string {
+  if (day === undefined) return 'Nothing announced'
   if (!day) return 'No date yet'
   const d = parseISO(day)
   if (isToday(d)) return 'Today'

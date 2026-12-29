@@ -15,7 +15,7 @@ A personal movie & TV tracking desktop app built with Electron, React, and Tailw
 - **Smart lists**: build custom lists by hand, or define rules (by rating, year, genre, play count, runtime, and more) that populate a list automatically
 - **Physical collection**: catalog the movies and shows you own across formats (Blu-ray, DVD, 4K, VHS, digital) with purchase dates and notes, down to the seasons, episodes or films in a box set
 - **Title pages**: where to stream, rent or buy in your country, age rating, release dates, the rest of the film series, and a colored grid of every episode's rating
-- **Coming Up**: the next episode of every show you follow and the films on your watchlist that aren't out yet, day by day
+- **Coming Up**: the next episode of every show you follow and the films on your watchlist that aren't out yet, day by day, as a list or a grid. Search and filter them, and hide the titles you don't want to see
 - **For You and Pick for me**: suggestions based on what you rated well, and a random pick from your watchlist when you can't decide
 - **Discover & search**: find new titles by genre, decade, score, length, language or streaming service, browse by person and cast, and hide what you already have
 - **People**: see where you know someone from, what you have seen of them, and your most watched actors and directors

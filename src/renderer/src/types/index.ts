@@ -330,6 +330,7 @@ export interface LibraryEntry {
   // removing a current-run play can't resurrect an older play's watched marker. Absent
   // for shows that have never been rewatched; their plays all count.
   rewatchStartedAt?: number
+  hiddenFromComingUp?: boolean
 }
 
 export interface WatchHistoryEntry {
