@@ -16,6 +16,7 @@ import { catalogFromSeasons, type MediaTarget } from '../lib/mediaActions'
 import { averageRuntime, isRewatching, playMinutes, showRuntime, watchedOf } from '../lib/mediaStats'
 import { isEpisodeRewatch, latestEpisodePlays, playsOf } from '../lib/plays'
 import { upcomingRelease } from '../lib/releases'
+import { canComeUp } from '../lib/upcoming'
 import {
   cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, fmtVotes, mediaLabel,
   releaseYear, statusLabel, fmtRating, fmtRelative, effectiveRating, timePattern
@@ -51,6 +52,7 @@ import { Textarea } from '../components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { toast } from 'sonner'
+import { hideButton, setHidden } from './ComingUp'
 import type {
   TMDbMovie, TMDbTV, TMDbSeason, TMDbEpisode, TMDbSearchResult, MediaType, CollectionEntry,
   EpisodeProgress, RatingSystem, TimeFormat, WatchHistoryEntry
@@ -126,6 +128,7 @@ export function Detail() {
 
   const settings = useStore(s => s.settings)
   const entry = useStore(s => s.library[libId])
+  const hide = entry && (entry.hiddenFromComingUp || canComeUp(entry)) ? hideButton(entry) : null
   const lists = useStore(s => s.lists)
   const collection = useStore(s => s.collection)
   const watchHistory = useStore(s => s.watchHistory)
@@ -598,18 +601,24 @@ export function Detail() {
                           Rewatch
                         </DropdownMenuItem>
                       )}
-                      {entry?.status === 'in_progress' && (
-                        <DropdownMenuItem
-                          onClick={() => setDropConfirm(true)}
-                          className="text-destructive focus:text-destructive"
-                        >
-                          <Ban className="h-3.5 w-3.5" />
-                          Drop Show
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuSeparator />
                     </>
                   )}
+                  {hide && (
+                    <DropdownMenuItem onClick={() => void setHidden(entry, !hide.hidden)}>
+                      <hide.Icon className="h-3.5 w-3.5" />
+                      {hide.label}
+                    </DropdownMenuItem>
+                  )}
+                  {tv && entry?.status === 'in_progress' && (
+                    <DropdownMenuItem
+                      onClick={() => setDropConfirm(true)}
+                      className="text-destructive focus:text-destructive"
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      Drop Show
+                    </DropdownMenuItem>
+                  )}
+                  {(tv || hide) && <DropdownMenuSeparator />}
                   <DropdownMenuItem
                     onClick={() => setResetCacheConfirm(true)}
                     className="items-start text-destructive focus:text-destructive"
