@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { TitleBar } from './TitleBar'
 import { Sidebar } from './Sidebar'
+import { QuickJump } from './QuickJump'
 
 const scrolledTo = new Map<string, number>()   // by history entry
 
@@ -40,6 +41,7 @@ export function Layout() {
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <TitleBar />
+      <QuickJump />
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />
         <main ref={mainRef} className="flex-1 overflow-hidden min-w-0" id="main-content">

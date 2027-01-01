@@ -119,7 +119,7 @@ export function Search() {
             <EmptyState
               icon={SearchIcon}
               title="Search for anything"
-              description="Find movies, TV shows, anime, and people by name."
+              description="Find movies, TV shows, anime, and people by name. Press Ctrl+K on any page to jump to a title in your library."
             />
           ) : wanted !== term || (pages.page === 0 && !pages.error) ? (
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
