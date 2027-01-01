@@ -49,7 +49,7 @@ export function RatingInput({ value, onChange, system, size = 'md', className }:
 
   return (
     <div
-      className={cn('flex items-center gap-0.5', className)}
+      className={cn('flex items-center', className)}
       role="group"
       aria-label={`Rating: ${value ?? 'Not rated'} out of ${max}`}
       onMouseLeave={() => setHover(null)}
@@ -61,8 +61,7 @@ export function RatingInput({ value, onChange, system, size = 'md', className }:
             key={star}
             type="button"
             className={cn(
-              starSizeClass,
-              'relative flex-shrink-0 transition-transform duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm cursor-pointer hover:scale-110 active:scale-95'
+              'flex h-6 w-6 flex-shrink-0 items-center justify-center transition-transform duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm cursor-pointer hover:scale-110 active:scale-95'
             )}
             aria-label={`Rate ${star} out of ${max}`}
             aria-pressed={value != null && Math.ceil(value) === star}
@@ -70,21 +69,21 @@ export function RatingInput({ value, onChange, system, size = 'md', className }:
             onMouseMove={(e) => setHover(valueAt(e, star))}
           >
             {fill === 'half' ? (
-              <>
+              <span className={cn(starSizeClass, 'relative')}>
                 <Star
-                  className={cn(starSizeClass, 'absolute inset-0 fill-transparent text-muted-foreground/40')}
+                  className={cn(starSizeClass, 'absolute inset-0 fill-transparent text-muted-foreground/80')}
                 />
                 <Star
                   className={cn(starSizeClass, 'absolute inset-0 fill-warning text-warning')}
                   style={{ clipPath: 'inset(0 50% 0 0)' }}
                 />
-              </>
+              </span>
             ) : (
               <Star
                 className={cn(
                   starSizeClass,
                   'transition-colors',
-                  fill === 'full' ? 'fill-warning text-warning' : 'fill-transparent text-muted-foreground/40'
+                  fill === 'full' ? 'fill-warning text-warning' : 'fill-transparent text-muted-foreground/80'
                 )}
               />
             )}
@@ -101,7 +100,7 @@ export function RatingInput({ value, onChange, system, size = 'md', className }:
           <button
             type="button"
             onClick={() => onChange(null)}
-            className="rounded p-0.5 text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+            className="rounded p-1.5 text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
             aria-label="Remove rating"
           >
             <Trash2 className="h-3 w-3" />

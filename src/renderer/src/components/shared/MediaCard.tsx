@@ -345,7 +345,7 @@ export const MediaCard = memo(function MediaCard({
               {showRewatchBadge && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[11px] text-white">
                       <Repeat2 className="h-2.5 w-2.5" /> {playCount}
                     </span>
                   </TooltipTrigger>
@@ -367,31 +367,31 @@ export const MediaCard = memo(function MediaCard({
 
           {/* Always-visible info */}
           {entry?.userRating != null && (
-            <span className="flex items-center gap-0.5 text-[10px] text-warning font-medium ml-auto">
+            <span className="flex items-center gap-0.5 text-[11px] text-warning font-medium ml-auto">
               <Star className="h-2.5 w-2.5 fill-warning" />
               {fmtRating(entry.userRating, ratingSystem)}
             </span>
           )}
           {/* A click on it reaches the card, which makes this how the keyboard opens the title. */}
-          <button className="block text-[11px] font-semibold text-white text-left leading-tight cursor-pointer">
+          <button className="block text-xs font-semibold text-white text-left leading-tight cursor-pointer">
             <span className="line-clamp-2">{title}</span>
           </button>
           <div className="flex items-center justify-between mt-0.5">
-            {year && <p className="text-[10px] text-white/70 leading-tight">{year}</p>}
+            {year && <p className="text-[11px] text-white/70 leading-tight">{year}</p>}
           </div>
           {subtitle && (
-            <p className="text-[10px] text-white/60 leading-tight line-clamp-2 mt-0.5" title={subtitle}>
+            <p className="text-[11px] text-white/60 leading-tight line-clamp-2 mt-0.5" title={subtitle}>
               {subtitle}
             </p>
           )}
           {showDates && entry && (
             <div className="mt-1 space-y-0.5">
               {entry.watchedDate && (
-                <p className="text-[10px] text-white/60 leading-tight">
+                <p className="text-[11px] text-white/60 leading-tight">
                   Watched {fmtDate(entry.watchedDate, 'MMM d, yyyy')}
                 </p>
               )}
-              <p className="text-[10px] text-white/60 leading-tight">
+              <p className="text-[11px] text-white/60 leading-tight">
                 Added {fmtDate(entry.addedDate, 'MMM d, yyyy')}
               </p>
             </div>
@@ -447,7 +447,7 @@ function StatusBadge({ status }: { status: WatchStatus }) {
   return (
     <div className="inline-flex items-center gap-1 rounded-full bg-black/65 px-1.5 py-0.5">
       <Icon className="h-2.5 w-2.5 text-white/80" />
-      <span className="text-[10px] font-mono text-white font-medium">{statusLabel(status)}</span>
+      <span className="text-[11px] font-mono text-white font-medium">{statusLabel(status)}</span>
     </div>
   )
 }

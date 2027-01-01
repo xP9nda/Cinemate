@@ -481,7 +481,7 @@ export function Detail() {
               <div className="mt-4">
                 <SpoilerText
                   blur={blurOverview}
-                  className="text-sm text-muted-foreground leading-relaxed break-words"
+                  className="block max-w-[75ch] text-sm text-muted-foreground leading-relaxed break-words"
                 >
                   {overview || 'No overview available.'}
                 </SpoilerText>
@@ -644,7 +644,7 @@ export function Detail() {
                   <span>Progress</span>
                   <span>{watched.episodes} / {totalEps} episodes ({progressPct}%)</span>
                 </div>
-                <Progress value={progressPct} />
+                <Progress value={progressPct} aria-label="Episodes watched" />
                 {(watched.minutes > 0 || totalTimeInvested > 0) && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground pt-1">
                     {watched.minutes > 0 && (
@@ -1355,7 +1355,7 @@ const EpisodeRow = memo(function EpisodeRow({
               onClick={() => watched ? setReplayOpen(true) : onLog(ep)}
               className={cn(
                 'h-7 w-7 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors cursor-pointer',
-                watched ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'
+                watched ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/80 hover:border-primary'
               )}
               aria-label={watched ? `${label} watched, options` : `Log ${label}`}
             >
@@ -1481,7 +1481,7 @@ const EpisodeRow = memo(function EpisodeRow({
             )}
           </div>
           {ep.overview && (
-            <SpoilerText blur={blurDesc} className="text-xs text-muted-foreground leading-relaxed mt-1.5 break-words block">
+            <SpoilerText blur={blurDesc} className="text-xs text-muted-foreground leading-relaxed mt-1.5 break-words block max-w-[75ch]">
               {ep.overview}
             </SpoilerText>
           )}

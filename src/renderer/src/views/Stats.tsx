@@ -552,6 +552,8 @@ export function Stats() {
                   <CardContent>
                     <ResponsiveContainer width="100%" height={180}>
                       <BarChart
+                        accessibilityLayer
+                        title="Rating distribution"
                         data={ratingDist}
                         margin={{ top: 8, right: 4, left: -20, bottom: 0 }}
                         className="cursor-pointer"
@@ -595,7 +597,7 @@ export function Stats() {
                   />
                   <CardContent>
                     <ResponsiveContainer width="100%" height={190}>
-                      <LineChart data={ratingOverTime} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                      <LineChart accessibilityLayer title="Average rating over time" data={ratingOverTime} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke={COLORS.border} vertical={false} />
                         <XAxis dataKey="label" tick={{ fontSize: 10, fill: COLORS.muted }} />
                         <YAxis
@@ -746,6 +748,8 @@ export function Stats() {
                     <CardContent>
                       <ResponsiveContainer width="100%" height={160}>
                         <BarChart
+                          accessibilityLayer
+                          title="Titles by decade"
                           data={decadeDist}
                           margin={{ top: 4, right: 4, left: -20, bottom: 0 }}
                           className="cursor-pointer"
@@ -822,6 +826,8 @@ export function Stats() {
               <CardContent>
                 <ResponsiveContainer width="100%" height={150}>
                   <BarChart
+                    accessibilityLayer
+                    title="Watch activity"
                     data={timelineData}
                     margin={{ top: 4, right: 4, left: -20, bottom: 0 }}
                     className="cursor-pointer"

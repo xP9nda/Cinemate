@@ -1437,7 +1437,7 @@ function UpdatesSection() {
               <span>Downloading{version ? ` v${version}` : ''}</span>
               <span className="tabular-nums">{percent}%</span>
             </div>
-            <Progress value={percent} />
+            <Progress value={percent} aria-label="Download progress" />
           </div>
         )}
 

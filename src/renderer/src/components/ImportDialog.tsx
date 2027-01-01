@@ -543,7 +543,7 @@ export function ImportDialog({ open, onOpenChange, initialSource }: Props) {
             </div>
             {progress.total > 0 && (
               <div className="space-y-1.5">
-                <Progress value={Math.round((progress.current / progress.total) * 100)} className="h-2" />
+                <Progress value={Math.round((progress.current / progress.total) * 100)} aria-label="Import progress" className="h-2" />
                 <p className="text-[11px] text-muted-foreground text-right">
                   {progress.current} / {progress.total}
                 </p>

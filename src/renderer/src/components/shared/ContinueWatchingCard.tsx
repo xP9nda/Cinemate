@@ -176,19 +176,19 @@ export function ContinueWatchingCard({ entry, onNavigate, width = 144 }: Continu
           {/* Gradient overlay - all text lives here */}
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent pt-12 pb-2.5 px-2.5 flex flex-col gap-0.5">
             {/* A click on it reaches the card, which makes this how the keyboard opens the show. */}
-            <button className="text-[11px] font-semibold text-white text-left leading-tight cursor-pointer">
+            <button className="text-xs font-semibold text-white text-left leading-tight cursor-pointer">
               <span className="line-clamp-2">{entry.title}</span>
             </button>
             {status === 'error' ? (
-              <p className="text-[10px] font-medium text-warning truncate leading-tight flex items-center gap-1">
+              <p className="text-[11px] font-medium text-warning truncate leading-tight flex items-center gap-1">
                 <AlertTriangle className="h-2.5 w-2.5 shrink-0" /> Up Next: Error retrieving info
               </p>
             ) : (
-              <p className="text-[10px] font-medium text-primary truncate leading-tight">
+              <p className="text-[11px] font-medium text-primary truncate leading-tight">
                 {status === 'none' ? 'Caught up' : `Up Next: ${epCode}`}
               </p>
             )}
-            <p className="text-[10px] text-white/50 leading-tight">{watchedCount} ep{watchedCount !== 1 ? 's' : ''} watched</p>
+            <p className="text-[11px] text-white/50 leading-tight">{watchedCount} ep{watchedCount !== 1 ? 's' : ''} watched</p>
           </div>
         </div>
       </div>

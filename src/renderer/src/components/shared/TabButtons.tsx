@@ -28,7 +28,7 @@ export function TabButtons<T extends string | number>({ options, value, onChange
         >
           {opt.icon}
           {opt.label}
-          {opt.count !== undefined && <span className="text-xs opacity-60">{opt.count}</span>}
+          {opt.count !== undefined && <span className="text-xs">{opt.count}</span>}
         </button>
       ))}
     </div>

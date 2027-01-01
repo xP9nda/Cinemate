@@ -440,7 +440,7 @@ export function Log() {
         <div className="flex flex-wrap items-center gap-3 mb-3">
           <div className="flex-1 min-w-0">
             <h1 className="font-serif text-xl font-normal">Watch Log</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
+            <p role="status" className="text-xs text-muted-foreground mt-0.5">
               {filtered.length !== watchHistory.length
                 ? `${filtered.length} of ${watchHistory.length} entries`
                 : `${watchHistory.length} ${plural(watchHistory.length)}`}
