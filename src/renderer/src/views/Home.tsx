@@ -78,14 +78,6 @@ export function Home() {
           </div>
         </div>
 
-        {/* Quick stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <StatCard icon={<TrendingUp className="h-4 w-4" />} label="Movies" value={stats.movie} color="text-primary" />
-          <StatCard icon={<Tv className="h-4 w-4" />} label="TV Shows" value={stats.tv} color="text-teal" />
-          <StatCard icon={<Tv className="h-4 w-4" />} label="Anime" value={stats.anime} color="text-warning" />
-          <StatCard icon={<Clock className="h-4 w-4" />} label="Episodes" value={stats.episodes} color="text-info" />
-        </div>
-
         {/* No API key banner */}
         {!settings.apiKey && (
           <div className="rounded-xl border border-primary/30 bg-primary/5 p-5 flex items-center justify-between gap-4">
@@ -96,6 +88,29 @@ export function Home() {
             <Button size="sm" onClick={() => navigate('/settings')}>Go to Settings</Button>
           </div>
         )}
+
+        {/* Continue Watching - next episode per show */}
+        {continueWatching.length > 0 && (
+          <Section title="Continue Watching" icon={<Tv className="h-4 w-4" />} onMore={() => navigate('/library?tab=in_progress')}>
+            <ScrollableRow>
+              {continueWatching.map((entry) => (
+                <ContinueWatchingCard
+                  key={entry.id}
+                  entry={entry}
+                  onNavigate={(path, extraState) => navigate(path, { state: { backLabel: 'Home', ...extraState } })}
+                />
+              ))}
+            </ScrollableRow>
+          </Section>
+        )}
+
+        {/* Quick stats */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatCard icon={<TrendingUp className="h-4 w-4" />} label="Movies" value={stats.movie} color="text-primary" />
+          <StatCard icon={<Tv className="h-4 w-4" />} label="TV Shows" value={stats.tv} color="text-teal" />
+          <StatCard icon={<Tv className="h-4 w-4" />} label="Anime" value={stats.anime} color="text-warning" />
+          <StatCard icon={<Clock className="h-4 w-4" />} label="Episodes" value={stats.episodes} color="text-info" />
+        </div>
 
         {/* Trending */}
         {settings.apiKey && (
@@ -118,21 +133,6 @@ export function Home() {
                     ))}
               </ScrollableRow>
             )}
-          </Section>
-        )}
-
-        {/* Continue Watching - next episode per show */}
-        {continueWatching.length > 0 && (
-          <Section title="Continue Watching" icon={<Tv className="h-4 w-4" />} onMore={() => navigate('/library?tab=in_progress')}>
-            <ScrollableRow>
-              {continueWatching.map((entry) => (
-                <ContinueWatchingCard
-                  key={entry.id}
-                  entry={entry}
-                  onNavigate={(path, extraState) => navigate(path, { state: { backLabel: 'Home', ...extraState } })}
-                />
-              ))}
-            </ScrollableRow>
           </Section>
         )}
 

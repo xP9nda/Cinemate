@@ -1,7 +1,7 @@
 import { memo, useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Grid, List, Search, Trash2, Edit2, MoreHorizontal, BookOpen, Star, Filter, ArrowUpDown, RotateCcw, Undo2
+  Grid, List, Search, Trash2, Edit2, MoreHorizontal, BookOpen, Star, Filter, ArrowUpDown, RotateCcw, Undo2, X
 } from 'lucide-react'
 import { useStore } from '../lib/store'
 import {
@@ -139,7 +139,7 @@ export function Library() {
     let entries = scopedEntries
     if (search.trim()) {
       const q = search.toLowerCase()
-      entries = entries.filter((e) => e.title.toLowerCase().includes(q))
+      entries = entries.filter((e) => e.title.toLowerCase().includes(q) || e.review?.toLowerCase().includes(q))
     }
     // Precompute each entry's sort key once: some keys scan the entry (last-watched
     // walks tvProgress), so computing them inside the comparator would rescan on
@@ -214,7 +214,7 @@ export function Library() {
           <div className="relative flex-1 min-w-32">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              placeholder="Filter..."
+              placeholder="Filter by title or note..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-8 h-8 w-full text-sm"
@@ -272,6 +272,15 @@ export function Library() {
             className="flex-nowrap"
           />
         </ScrollableRow>
+
+        {(search.trim() || mediaFilter !== 'all') && (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span role="status">Showing {filtered.length} of {counts[tab]} titles</span>
+            <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => { setSearch(''); setMediaFilter('all') }}>
+              <X className="h-3 w-3 mr-1" /> Clear filters
+            </Button>
+          </div>
+        )}
 
         {scopedEntries.length > 0 && (
           <MediaStatsBar stats={stats} emphasizeRemaining={tab === 'in_progress'} />

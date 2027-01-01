@@ -92,6 +92,7 @@ export function fmtRuntime(minutes: number | null | undefined): string {
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
   if (h === 0) return `${m}m`
+  if (h >= 100) return `${Math.floor(h / 24)}d${h % 24 ? ` ${h % 24}h` : ''}`
   if (m === 0) return `${h}h`
   return `${h}h ${m}m`
 }

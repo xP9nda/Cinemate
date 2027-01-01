@@ -113,9 +113,11 @@ export function Stats() {
     return [...[...years].sort((a, b) => b - a), 'all']
   }, [watchHistory])
 
+  // The last year with plays, so that January doesn't open on an empty page.
   const [period, setPeriod] = useState<Period>(() => {
+    const thisYear = new Date().getFullYear()
     const saved = localStorage.getItem('stats-period')
-    return yearOptions.find(y => String(y) === saved) ?? new Date().getFullYear()
+    return yearOptions.find(y => String(y) === saved) ?? Math.min(thisYear, new Date(watchHistory[0]?.watchedAt ?? Date.now()).getFullYear())
   })
 
   const handleSetPeriod = (p: Period) => {
