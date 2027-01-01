@@ -1323,6 +1323,7 @@ const EpisodeRow = memo(function EpisodeRow({
   const { ratingSystem, spoilerProtection } = useStore(s => s.settings)
   const [replayOpen, setReplayOpen] = useState(false)
   const [ratingOpen, setRatingOpen] = useState(false)
+  const [removeConfirm, setRemoveConfirm] = useState(false)
   const libId = `${target.mediaType}:${target.tmdbId}`
   const epKey = epKeyOf(ep)
   const label = episodeLabel(epKey)
@@ -1339,7 +1340,7 @@ const EpisodeRow = memo(function EpisodeRow({
   }
 
   const handleRemovePlays = async () => {
-    setReplayOpen(false)
+    setRemoveConfirm(false)
     await useStore.getState().removeEpisodePlays(target, epKey)
     toast.success(`Removed all plays of ${label} - ${target.title}`)
   }
@@ -1389,7 +1390,7 @@ const EpisodeRow = memo(function EpisodeRow({
                 )}
                 <button
                   className="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-destructive/10 text-destructive transition-colors cursor-pointer"
-                  onClick={handleRemovePlays}
+                  onClick={() => { setReplayOpen(false); setRemoveConfirm(true) }}
                 >
                   <p className="font-medium">Remove all plays</p>
                   <p className="text-xs text-destructive mt-0.5">Mark as unwatched and clear history</p>
@@ -1398,6 +1399,19 @@ const EpisodeRow = memo(function EpisodeRow({
             )}
           </PopoverContent>
         </Popover>
+
+        {removeConfirm && (
+          <ConfirmDialog
+            open
+            title={`Remove all plays of ${label}?`}
+            action="Remove"
+            destructive
+            onConfirm={() => { void handleRemovePlays() }}
+            onClose={() => setRemoveConfirm(false)}
+          >
+            {playsCount === 1 ? 'Its play is' : `All ${playsCount} plays are`} removed with their dates, notes and tags, and the episode is marked as unwatched. This cannot be undone.
+          </ConfirmDialog>
+        )}
 
         <div className="flex-1 min-w-0">
           <div className="flex items-start gap-2 min-w-0">

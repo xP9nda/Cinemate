@@ -195,6 +195,8 @@ export function Log() {
   const setFilter = (patch: Partial<LogFilters>) => {
     const next = { ...filters, ...patch }
     setOwnFilters(next)
+    // Bulk actions must not reach entries that are no longer on screen.
+    if (Object.keys(patch).some((k) => k !== 'sortOrder')) setSelected(new Set())
     localStorage.setItem(FILTERS_LS_KEY, JSON.stringify(next))
     if (linked) setSearchParams({}, { replace: true })
   }
