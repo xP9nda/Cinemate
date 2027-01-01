@@ -17,6 +17,7 @@ import { LogEntryModal } from './LogEntryModal'
 import { LogAllDialog } from './LogAllDialog'
 import { CollectionForm } from './CollectionForm'
 import { ListPicker } from './ListPicker'
+import { MediaPanel } from './MediaPanel'
 import type { TMDbSearchResult, MediaType, LibraryEntry, WatchHistoryEntry, WatchStatus } from '../../types'
 
 interface MediaCardProps {
@@ -127,6 +128,7 @@ export const MediaCard = memo(function MediaCard({
   const [collectionFormOpen, setCollectionFormOpen] = useState(false)
   const [logOpen, setLogOpen] = useState(false)
   const [tvConfirmOpen, setTvConfirmOpen] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
   // Only mount the menu and list picker Roots the first time the card is hovered. A Root
   // installs popper + portal context even when closed, which is wasted on cards
   // the user never interacts with.
@@ -175,6 +177,14 @@ export const MediaCard = memo(function MediaCard({
     navigate(path, { state: { backLabel } })
   }
 
+  const handleContextMenu = (e: React.MouseEvent) => {
+    // Right clicks in this card's own dialogs and menus reach it too.
+    if (!e.currentTarget.contains(e.target as Node)) return
+    e.preventDefault()
+    setMenuMounted(true)
+    setPanelOpen(true)
+  }
+
   return (
     <div
       className={cn(
@@ -184,6 +194,7 @@ export const MediaCard = memo(function MediaCard({
       )}
       style={width != null ? { width } : undefined}
       onClick={handleClick}
+      onContextMenu={handleContextMenu}
       onPointerEnter={!menuMounted ? () => setMenuMounted(true) : undefined}
       onFocus={!menuMounted ? () => setMenuMounted(true) : undefined}
     >
@@ -387,6 +398,10 @@ export const MediaCard = memo(function MediaCard({
           )}
         </div>
       </div>
+
+      {menuMounted && (
+        <MediaPanel open={panelOpen} onClose={() => setPanelOpen(false)} target={target} entry={entry} onOpenPage={handleClick} />
+      )}
 
       {/* Log watch modal (movies) */}
       {logOpen && (

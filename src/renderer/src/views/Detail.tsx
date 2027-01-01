@@ -18,7 +18,7 @@ import { isEpisodeRewatch, latestEpisodePlays, playsOf } from '../lib/plays'
 import { upcomingRelease } from '../lib/releases'
 import { canComeUp } from '../lib/upcoming'
 import {
-  cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, fmtScore, fmtVotes, mediaLabel,
+  cn, backdropUrl, posterUrl, dayKey, episodeLabel, fmtRuntime, fmtDate, fmtBytes, mediaLabel,
   releaseYear, statusLabel, fmtRating, fmtRelative, effectiveRating, timePattern
 } from '../lib/utils'
 import { Button } from '../components/ui/button'
@@ -26,7 +26,7 @@ import { Badge } from '../components/ui/badge'
 import { Skeleton } from '../components/ui/skeleton'
 import { Progress } from '../components/ui/progress'
 import { RatingInput } from '../components/shared/RatingInput'
-import { OtherScores } from '../components/shared/OtherScores'
+import { CommunityScore, OtherScores } from '../components/shared/OtherScores'
 import { ScrollableRow } from '../components/shared/ScrollableRow'
 import { TabButtons } from '../components/shared/TabButtons'
 import { CastRow, type CastMember } from '../components/shared/CastRow'
@@ -1299,38 +1299,6 @@ function NoteField({ value, onCommit }: { value: string; onCommit: (note: string
       className="min-h-[60px] text-xs"
       rows={2}
     />
-  )
-}
-
-/**
- * TMDb's score of a title, a season or an episode. Blurred when ratings are spoilers;
- * the tooltip then leaves the number out too.
- */
-function CommunityScore({ score, votes, label = 'TMDb community rating', detail = '', starClassName = 'h-3 w-3 fill-warning text-warning' }: {
-  score: number
-  votes?: number
-  label?: string
-  detail?: string
-  starClassName?: string
-}) {
-  const { ratingSystem, spoilerProtection } = useStore(s => s.settings)
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-flex items-center gap-1 cursor-default">
-          <Star className={starClassName} />
-          <SpoilerText blur={spoilerProtection.ratings}>{fmtScore(score, ratingSystem)}</SpoilerText>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" className="space-y-1">
-        <p className="font-medium text-xs">{label}</p>
-        {!spoilerProtection.ratings && (
-          <p className="text-xs opacity-70">
-            {score.toFixed(1)} / 10{detail}{votes ? ` (${fmtVotes(votes)})` : ''}
-          </p>
-        )}
-      </TooltipContent>
-    </Tooltip>
   )
 }
 
