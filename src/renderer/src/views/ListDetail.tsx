@@ -233,7 +233,7 @@ export function ListDetail() {
       <div className="p-4 space-y-4">
         <div>
           <Button variant="ghost" size="sm" onClick={() => navigate('/lists')} className="-ml-2 mb-3 gap-1">
-            <ArrowLeft className="h-4 w-4" /> Lists
+            <ArrowLeft className="h-4 w-4" /> Back to Lists
           </Button>
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="font-serif text-2xl font-normal">{list.name}</h1>
@@ -359,7 +359,7 @@ export function ListDetail() {
                     episodeKey={episodeKey}
                     playCount={plays}
                     ratingSystem={ratingSystem}
-                    onNavigate={() => navigate(`/detail/${show.mediaType}/${show.tmdbId}`, { state: { backLabel: 'List' } })}
+                    onNavigate={() => navigate(`/detail/${show.mediaType}/${show.tmdbId}`, { state: { backLabel: list.name } })}
                     onRemove={isSmart ? undefined : () => handleRemove(itemId)}
                   />
                 )
@@ -372,7 +372,7 @@ export function ListDetail() {
                 <MediaCard
                   key={itemId}
                   entry={entry}
-                  backLabel="List"
+                  backLabel={list.name}
                   playCount={entry.mediaType === 'movie' ? plays : undefined}   // a show's plays are its episodes
                   showReview
                   onRemove={isSmart ? undefined : () => handleRemove(itemId)}

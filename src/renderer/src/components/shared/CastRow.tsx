@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSeenIn } from '../../lib/people'
 import { profileUrl } from '../../lib/utils'
@@ -31,12 +32,14 @@ const VIRTUALIZE_THRESHOLD = 60
 interface CastRowProps {
   members: CastMember[]
   titleId: string   // library id of the title they are the cast of
+  title: string     // and its name, for the way back
   blurEpisodeCounts: boolean
   onSelect: (id: number) => void
 }
 
-function CastCard({ member, seenIn, blurEpisodeCounts, onSelect }: {
+function CastCard({ member, title, seenIn, blurEpisodeCounts, onSelect }: {
   member: CastMember
+  title: string
   seenIn?: LibraryEntry[]
   blurEpisodeCounts: boolean
   onSelect: (id: number) => void
@@ -71,7 +74,11 @@ function CastCard({ member, seenIn, blurEpisodeCounts, onSelect }: {
           )}
         </button>
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      {/* Radix repeats the content for screen readers unless there is a label, links and all. */}
+      <TooltipContent
+        side="bottom"
+        aria-label={[member.name, member.character, seenIn && `Also seen in ${seenIn.map((e) => e.title).join(', ')}`].filter(Boolean).join('. ')}
+      >
         <p className="font-medium">{member.name}</p>
         {member.character && <p className="text-xs opacity-75">{member.character}</p>}
         {member.episodeCount != null && !blurEpisodeCounts && (
@@ -80,7 +87,16 @@ function CastCard({ member, seenIn, blurEpisodeCounts, onSelect }: {
         {seenIn && (
           <div className="mt-1.5 max-w-56 text-xs">
             <p className="opacity-75">Also seen in</p>
-            {seenIn.slice(0, 5).map((e) => <p key={e.id} className="truncate">{e.title}</p>)}
+            {seenIn.slice(0, 5).map((e) => (
+              <Link
+                key={e.id}
+                to={`/detail/${e.mediaType}/${e.tmdbId}`}
+                state={{ backLabel: title }}
+                className="block truncate py-1 underline underline-offset-2 hover:text-primary"
+              >
+                {e.title}
+              </Link>
+            ))}
             {seenIn.length > 5 && <p className="opacity-75">and {seenIn.length - 5} more</p>}
           </div>
         )}
@@ -91,7 +107,7 @@ function CastCard({ member, seenIn, blurEpisodeCounts, onSelect }: {
 
 // Windowed horizontal track for large casts. Kept as its own component so the
 // virtualizer hook only runs when virtualisation is actually in use.
-function VirtualTrack({ members, seenIn, blurEpisodeCounts, onSelect }: Omit<CastRowProps, 'titleId'> & {
+function VirtualTrack({ members, title, seenIn, blurEpisodeCounts, onSelect }: Omit<CastRowProps, 'titleId'> & {
   seenIn: Map<number, LibraryEntry[]>
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
@@ -120,22 +136,22 @@ function VirtualTrack({ members, seenIn, blurEpisodeCounts, onSelect }: Omit<Cas
           // anchored to the viewport so it can overflow the row like the flow layout.
           style={{ position: 'absolute', top: 0, left: vi.start, height: '100%', width: CARD_WIDTH }}
         >
-          <CastCard member={members[vi.index]} seenIn={seenIn.get(members[vi.index].id)} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
+          <CastCard member={members[vi.index]} title={title} seenIn={seenIn.get(members[vi.index].id)} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
         </div>
       ))}
     </div>
   )
 }
 
-export function CastRow({ members, titleId, blurEpisodeCounts, onSelect }: CastRowProps) {
+export function CastRow({ members, titleId, title, blurEpisodeCounts, onSelect }: CastRowProps) {
   const seenIn = useSeenIn(titleId)
   return (
     <ScrollableRow arrowTop={ARROW_TOP} className="px-1.5 py-2">
       {members.length > VIRTUALIZE_THRESHOLD ? (
-        <VirtualTrack members={members} seenIn={seenIn} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
+        <VirtualTrack members={members} title={title} seenIn={seenIn} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
       ) : (
         members.map((m) => (
-          <CastCard key={m.id} member={m} seenIn={seenIn.get(m.id)} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
+          <CastCard key={m.id} member={m} title={title} seenIn={seenIn.get(m.id)} blurEpisodeCounts={blurEpisodeCounts} onSelect={onSelect} />
         ))
       )}
     </ScrollableRow>

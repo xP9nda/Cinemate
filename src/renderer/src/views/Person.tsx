@@ -82,7 +82,7 @@ export function Person() {
     <div className="flex flex-col items-center justify-center h-full gap-4">
       <p className="text-muted-foreground">{error}</p>
       <div className="flex gap-2">
-        <Button onClick={() => navigate(-1)} variant="outline"><ArrowLeft className="h-4 w-4 mr-2" /> Go Back</Button>
+        <Button onClick={() => navigate(-1)} variant="outline"><ArrowLeft className="h-4 w-4 mr-2" /> {backLabel}</Button>
         <Button onClick={() => setAttempt((n) => n + 1)}>Try Again</Button>
       </div>
     </div>
