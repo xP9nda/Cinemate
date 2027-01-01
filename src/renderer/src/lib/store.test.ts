@@ -164,3 +164,14 @@ it('switching the rating scale converts ratings and smart list rules, and back',
   await useStore.getState().setRatingSystem('10star')
   expect(entry()).toMatchObject({ userRating: 9, seasonRatings: { 1: 7 }, tvProgress: { '1:1': { rating: 10 } } })
 })
+
+describe('logging the episodes of a show', () => {
+  it('logs only the ones without a watched marker when asked to', async () => {
+    airs(3, 2, 1, -5)
+    useStore.setState({ library: { 'tv:1': showWatched('in_progress', { '1:1': 3 }) }, watchHistory: [play('1:1', 3)], lists: [] })
+    expect(await useStore.getState().logAllEpisodes(TARGET, show.seasons, true)).toBe(2)
+    expect(useStore.getState().watchHistory.map((h) => h.episodeKey).sort()).toEqual(['1:1', '1:2', '1:3'])
+    expect(await useStore.getState().logAllEpisodes(TARGET, show.seasons, true)).toBe(0)
+    expect(await useStore.getState().logAllEpisodes(TARGET, show.seasons)).toBe(3)
+  })
+})

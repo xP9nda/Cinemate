@@ -371,16 +371,17 @@ export class MediaActions {
   }
 
   /**
-   * Log every episode that has aired as watched right now, and return how many
-   * that was. Detail passes its already loaded seasons; other callers omit them and
+   * Log every episode that has aired as watched right now, or only those without a
+   * watched marker, and return how many that was. Detail passes its already loaded seasons; other callers omit them and
    * they are fetched. Single implementation behind both the detail page and the
    * library card.
    */
-  async logAllEpisodes(target: MediaTarget, seasons?: TMDbSeason[]): Promise<number> {
+  async logAllEpisodes(target: MediaTarget, seasons?: TMDbSeason[], unwatchedOnly = false): Promise<number> {
     const all = seasons ?? await getRegularSeasons(await getTV(target.tmdbId))
     const catalog = catalogFromSeasons(all)
-    const aired = new Set(airedEpisodes(catalog).map((e) => e.key))
-    if (aired.size === 0) return 0
+    const watched = this.get().library[idOf(target)]?.tvProgress
+    const toLog = new Set(airedEpisodes(catalog).map((e) => e.key).filter((key) => !unwatchedOnly || !watched?.[key]?.watchedAt))
+    if (toLog.size === 0) return 0
 
     const { settings, watchHistory } = this.get()
     const base = this.ensureEntry(target, 'in_progress')
@@ -390,7 +391,7 @@ export class MediaActions {
     const plays: WatchHistoryEntry[] = []
     for (const ep of all.flatMap((s) => s.episodes)) {
       const key = `${ep.season_number}:${ep.episode_number}`
-      if (!aired.has(key)) continue
+      if (!toLog.has(key)) continue
       plays.push({
         id: `hist:${uid()}`,
         mediaId: base.id,

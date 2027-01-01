@@ -138,7 +138,7 @@ export interface AppStore {
   reconcileAiredSinceWatched: () => void
   replayEpisode: (target: MediaTarget, epKey: string, epTitle: string) => Promise<void>
   removeEpisodePlays: (target: MediaTarget, epKey: string) => Promise<void>
-  logAllEpisodes: (target: MediaTarget, seasons?: TMDbSeason[]) => Promise<number>
+  logAllEpisodes: (target: MediaTarget, seasons?: TMDbSeason[], unwatchedOnly?: boolean) => Promise<number>
   startRewatch: (target: MediaTarget, startedAt?: number) => Promise<void>
   undoRewatch: (target: MediaTarget) => Promise<void>
   setOverallRating: (target: MediaTarget, value: number | null) => Promise<void>
@@ -641,7 +641,7 @@ export const useStore = create<AppStore>()((set, get) => {
     },
     replayEpisode: (target, epKey, epTitle) => media.replayEpisode(target, epKey, epTitle),
     removeEpisodePlays: (target, epKey) => media.removeEpisodePlays(target, epKey),
-    logAllEpisodes: (target, seasons) => media.logAllEpisodes(target, seasons),
+    logAllEpisodes: (target, seasons, unwatchedOnly) => media.logAllEpisodes(target, seasons, unwatchedOnly),
     startRewatch: (target, startedAt) => media.startRewatch(target, startedAt),
     undoRewatch: (target) => media.undoRewatch(target),
     setOverallRating: (target, value) => media.setOverallRating(target, value),
