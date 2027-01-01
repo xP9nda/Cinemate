@@ -884,7 +884,8 @@ function BulkActionBar({
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-3" align="end">
-          <p className="text-xs font-medium mb-2">Set rating for {count} {plural(count)}</p>
+          <p className="text-xs font-medium">Set rating for {count} {plural(count)}</p>
+          <p className="text-xs text-muted-foreground mb-2">Every watch of a title or episode has the same rating.</p>
           <RatingInput value={rateValue} onChange={setRateValue} system={ratingSystem} size="md" />
           <div className="flex items-center gap-2 mt-3">
             <Button size="sm" className="h-7 text-xs flex-1" disabled={rateValue == null} onClick={() => applyRating(rateValue)}>

@@ -7,8 +7,10 @@ import { Label } from '../ui/label'
 import { Textarea } from '../ui/textarea'
 import { DateTimePicker } from '../ui/date-time-picker'
 import { RatingInput } from './RatingInput'
+import { SpoilerText } from './SpoilerText'
 import { useStore } from '../../lib/store'
-import { uid, localDT, withTag, effectiveRating } from '../../lib/utils'
+import { playsOf } from '../../lib/plays'
+import { uid, localDT, withTag, effectiveRating, episodeLabel } from '../../lib/utils'
 import type { WatchHistoryEntry, MediaType } from '../../types'
 
 interface LogEntryModalProps {
@@ -42,8 +44,16 @@ export function LogEntryModal({
   const [tags, setTags] = useState<string[]>(existingEntry?.tags ?? [])
   const [addingTag, setAddingTag] = useState(false)
   const [newTagInput, setNewTagInput] = useState('')
-  const [isRewatch, setIsRewatch] = useState(existingEntry?.isRewatch ?? defaultRewatch ?? false)
+  const [isRewatch, setIsRewatch] = useState(
+    existingEntry ? !!existingEntry.isRewatch : defaultRewatch ?? playsOf(watchHistory, mediaId).length > 0
+  )
   const [saving, setSaving] = useState(false)
+  const blurTitle = settings.spoilerProtection.episodeTitles && !existingEntry
+    && !(episodeKey && libEntry?.tvProgress?.[episodeKey]?.watchedAt)
+  // "S1E2: Name" - only the name is a spoiler.
+  const code = episodeKey ? episodeLabel(episodeKey) : ''
+  const shownCode = episodeTitle?.startsWith(code) ? code : ''
+  const episodeName = episodeTitle?.slice(shownCode.length)
 
   const allKnownTags = useMemo(() => {
     const freq: Record<string, number> = {}
@@ -138,7 +148,12 @@ export function LogEntryModal({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">{mediaTitle}</p>
-              {episodeTitle && <p className="text-xs text-muted-foreground mt-0.5">{episodeTitle}</p>}
+              {episodeTitle && (
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {shownCode}
+                  {episodeName && <SpoilerText blur={blurTitle}>{episodeName}</SpoilerText>}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -163,7 +178,7 @@ export function LogEntryModal({
           {/* One rating for whatever's being logged: the episode's own rating, or the
               movie / show overall rating. Editing it updates that single rating. */}
           <div className="space-y-1.5">
-            <Label>{episodeKey ? 'Episode Rating' : 'Rating'} <span className="text-muted-foreground font-normal">(optional)</span></Label>
+            <Label>{episodeKey ? 'Episode Rating' : 'Overall Rating'} <span className="text-muted-foreground font-normal">(optional, the same for every watch)</span></Label>
             <RatingInput
               value={rating}
               onChange={setRating}
