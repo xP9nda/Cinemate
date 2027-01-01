@@ -26,6 +26,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import type { Theme, RatingSystem, SpoilerSettings, SeasonDisplay, TimeFormat, AccentColor, LogGroupBy } from '../types'
 import { orderNavItems, type SidebarNavItem } from '../lib/sidebarNav'
 
+const currentZoom = (): number => Math.round(window.electron.app.getZoom() * 100)
+
 export function Settings() {
   const settings = useStore(s => s.settings)
   const updateSettings = useStore(s => s.updateSettings)
@@ -94,6 +96,14 @@ export function Settings() {
       toast.error('That picture could not be read')
     }
   }
+
+  // Ctrl and plus or minus change it too, and every change resizes the page.
+  const [zoom, setZoom] = useState(currentZoom)
+  useEffect(() => {
+    const update = (): void => setZoom(currentZoom())
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
 
   const handleExport = async () => {
     try {
@@ -292,6 +302,17 @@ export function Settings() {
                   <SelectItem value="charcoal">Charcoal</SelectItem>
                   <SelectItem value="black">Black</SelectItem>
                   <SelectItem value="system">System</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="zoom">Text and Interface Size</Label>
+              <Select value={String(zoom)} onValueChange={(v) => window.electron.app.setZoom(Number(v) / 100)}>
+                <SelectTrigger id="zoom"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {[...new Set([90, 100, 110, 125, 150, 175, 200, zoom])].sort((a, b) => a - b).map((n) => (
+                    <SelectItem key={n} value={String(n)}>{n}%</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

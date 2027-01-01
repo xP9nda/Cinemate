@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 
 // Auto-updater event contract, shared by src/main/updater.ts and the renderer.
 export type UpdaterEvent =
@@ -24,6 +24,9 @@ const api = {
     openDataFolder: () => ipcRenderer.invoke('shell:openDataFolder')
   },
   app: {
+    // Chromium remembers it for the next start.
+    getZoom: () => webFrame.getZoomFactor(),
+    setZoom: (factor: number) => webFrame.setZoomFactor(factor),
     // The computer's country, two letters. Empty when Windows doesn't say.
     country: argument('country') ?? '',
     onFlushPending: (cb: () => void) => {

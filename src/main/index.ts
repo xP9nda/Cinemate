@@ -332,7 +332,7 @@ app.whenReady().then(() => {
   })
 
   app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
+    optimizer.watchWindowShortcuts(window, { escToCloseWindow: false, zoom: true })   // leaves Ctrl and plus or minus working
   })
 
   followTheme()
