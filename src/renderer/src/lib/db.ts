@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { entryOf } from './utils'
+import { dayKey, entryOf } from './utils'
 import type { LibraryEntry, WatchHistoryEntry, CustomList, AppSettings, CollectionEntry } from '../types'
 
 // ─── In-memory store ─────────────────────────────────────────────────────────
@@ -208,6 +208,21 @@ export function removeCollectionEntry(id: string): void {
 
 export function exportAll(): UserData {
   return currentData()
+}
+
+const BACKUP_DIR = 'cinemate-backups'   // main/index.ts moves and deletes it with the data
+const BACKUPS_KEPT = 7
+
+/** Once a day, keep a copy of everything that "Import Backup" can read. */
+export async function backUpDaily(): Promise<void> {
+  const data = exportAll()
+  if (data.library.length === 0) return   // or a wiped library would push the good copies out
+  const name = `cinemate-backup-${dayKey()}.json`
+  const names = (await window.electron.storage.listDir(BACKUP_DIR)).map((f) => f.name)
+    .filter((n) => /^cinemate-backup-\d{4}-\d\d-\d\d\.json$/.test(n)).sort()
+  if (names.includes(name)) return
+  await window.electron.storage.writeFile(`${BACKUP_DIR}/${name}`, JSON.stringify(data, null, 2))
+  for (const old of names.slice(0, -(BACKUPS_KEPT - 1))) await window.electron.storage.deleteFile(`${BACKUP_DIR}/${old}`)
 }
 
 /** Replace the user's data with a backup's. Sections the backup doesn't have are left alone. */

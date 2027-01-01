@@ -573,7 +573,7 @@ export function Settings() {
             <div className="flex items-center justify-between p-3 rounded-lg bg-card border border-border/50">
               <div>
                 <p className="text-sm font-medium">Export Backup</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Download all your data as a JSON file</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Download all your data as a JSON file. One is also saved each day you use the app: the last 7 are in the cinemate-backups folder of your data directory.</p>
               </div>
               <Button size="sm" variant="outline" onClick={handleExport} className="gap-1.5">
                 <Download className="h-3.5 w-3.5" /> Export
@@ -723,7 +723,7 @@ export function Settings() {
         onConfirm={handleClearData}
         onClose={() => setClearConfirm(false)}
       >
-        This will permanently delete your entire library, watch history, custom lists, and collection. Your settings are kept. This action cannot be undone.
+        This will permanently delete your entire library, watch history, custom lists, and collection. Your settings are kept, and so are the automatic backups in your data directory. This action cannot be undone.
       </ConfirmDialog>
 
       <ConfirmDialog

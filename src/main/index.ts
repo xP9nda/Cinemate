@@ -54,7 +54,8 @@ function getDataDir(): string {
 // Everything Cinemate keeps in its data folder. Moving and resetting touch these
 // and nothing else, because the user can point the app at any folder they like.
 const DATA_FILES = ['settings.json', 'library.json', 'history.json', 'lists.json', 'collection.json']
-const DATA_ENTRIES = [...DATA_FILES, 'cache']
+const DATA_FOLDERS = ['cache', 'cinemate-backups']
+const DATA_ENTRIES = [...DATA_FILES, ...DATA_FOLDERS]
 
 function removeDataFrom(dir: string): void {
   for (const name of DATA_ENTRIES) rmSync(join(dir, name), { recursive: true, force: true })
@@ -183,7 +184,9 @@ ipcMain.handle('storage:migrateDataDir', (_, newDir: string) => {
     for (const name of DATA_FILES) {
       if (existsSync(join(oldDir, name))) copyFileSync(join(oldDir, name), join(target, name))
     }
-    if (existsSync(join(oldDir, 'cache'))) copyDirRecursive(join(oldDir, 'cache'), join(target, 'cache'))
+    for (const name of DATA_FOLDERS) {
+      if (existsSync(join(oldDir, name))) copyDirRecursive(join(oldDir, name), join(target, name))
+    }
     saveMeta({ dataDir: target })
   } catch (err) {
     removeDataFrom(target)

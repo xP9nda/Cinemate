@@ -299,6 +299,7 @@ export const useStore = create<AppStore>()((set, get) => {
       get().reconcileAiredSinceWatched()
 
       db.pruneCache(settings.cacheTTL.detail * 24 * 60 * 60 * 1000).catch(() => { /* next start tries again */ })
+      db.backUpDaily().catch((err) => console.error('The daily backup failed:', err))
     },
 
     updateSettings: async (patch) => {
